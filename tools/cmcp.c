@@ -21,7 +21,7 @@
 #define WINDOW_HEIGHT 150
 #define PID_FILE "/tmp/cmcpd.pid"
 #define DAEMON_PATH "/opt/cortex-c/tools/cmcpd"
-#define DEFAULT_PORT 8080
+#define DEFAULT_PORT 8081
 
 static Display *display;
 static Window window;
