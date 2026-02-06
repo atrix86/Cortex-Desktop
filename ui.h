@@ -40,4 +40,12 @@ int ui_resize_grip_hit(ManagedWindow *win, int x, int y);
 void ui_toolbar_update_hover(int mouse_x, int mouse_y);
 const char* ui_toolbar_handle_click(int mouse_x, int mouse_y);
 
+/* Execute dialog */
+void ui_show_exe_dialog(void);
+void ui_hide_exe_dialog(void);
+int ui_exe_dialog_visible(void);
+Window ui_exe_dialog_window(void);
+void ui_exe_dialog_handle_key(XKeyEvent *ev);
+void ui_exe_dialog_draw(void);
+
 #endif /* UI_H */

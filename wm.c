@@ -206,17 +206,21 @@ static void handle_toolbar_action(const char *action) {
     if (strcmp(action, "mcp") == 0) {
         printf("MCP button clicked - not implemented yet\n");
     } else if (strcmp(action, "exe") == 0) {
-        printf("EXE button - spawning terminal...\n");
-        if (fork() == 0) {
-            setsid();
-            execlp("xterm", "xterm", "-title", "Terminal", NULL);
-            exit(1);
-        }
+        printf("EXE button - showing execute dialog\n");
+        ui_show_exe_dialog();
     } else if (strcmp(action, "info") == 0) {
         printf("INFO button clicked - not implemented yet\n");
     } else if (strcmp(action, "exit") == 0) {
         printf("EXIT button clicked - shutting down\n");
         running = 0;  /* Clean shutdown via event loop */
+    }
+}
+
+/* Handle key press */
+static void handle_key_press(XKeyEvent *ev) {
+    /* Check if exe dialog is open */
+    if (ui_exe_dialog_visible()) {
+        ui_exe_dialog_handle_key(ev);
     }
 }
 
@@ -246,6 +250,12 @@ static void handle_motion_notify(XMotionEvent *ev) {
 
 static void handle_expose(XExposeEvent *ev) {
     if (ev->count != 0) return; /* Only handle last expose */
+
+    /* Check if it's the exe dialog */
+    if (ui_exe_dialog_visible() && ev->window == ui_exe_dialog_window()) {
+        ui_exe_dialog_draw();
+        return;
+    }
 
     /* Check if it's a frame window */
     ManagedWindow *win = window_find_by_frame(ev->window);
@@ -292,6 +302,9 @@ void wm_event_loop(void) {
                 break;
             case ButtonRelease:
                 handle_button_release(&ev.xbutton);
+                break;
+            case KeyPress:
+                handle_key_press(&ev.xkey);
                 break;
             case MotionNotify:
                 /* Compress motion events */

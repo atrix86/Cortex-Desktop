@@ -2,10 +2,14 @@
 
 #include <stdio.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 #include <cairo/cairo.h>
 #include <cairo/cairo-xlib.h>
 #include <X11/Xlib.h>
+#include <X11/Xutil.h>
+#include <X11/keysym.h>
 #include "ui.h"
 #include "wm.h"
 
@@ -425,4 +429,221 @@ const char* ui_toolbar_handle_click(int mouse_x, int mouse_y) {
     }
 
     return NULL;
+}
+
+/* ========== Execute Dialog ========== */
+
+#define DIALOG_WIDTH 500
+#define DIALOG_HEIGHT 120
+#define INPUT_MAX 256
+
+static Window exe_dialog_window = 0;
+static int exe_dialog_active = 0;
+static char exe_input[INPUT_MAX] = "/usr/bin/xterm";
+static int exe_cursor = 15;  /* strlen("/usr/bin/xterm") */
+
+void ui_show_exe_dialog(void) {
+    if (exe_dialog_active) return;
+
+    Window root = wm_get_root();
+
+    /* Center dialog on screen */
+    int dialog_x = (screen_width - DIALOG_WIDTH) / 2;
+    int dialog_y = (screen_height - DIALOG_HEIGHT) / 2;
+
+    exe_dialog_window = XCreateSimpleWindow(
+        display, root,
+        dialog_x, dialog_y,
+        DIALOG_WIDTH, DIALOG_HEIGHT,
+        2,
+        0x3366cc,  /* Blue border */
+        0x2d2d2d   /* Dark background */
+    );
+
+    /* Override redirect so WM doesn't manage this window */
+    XSetWindowAttributes attrs;
+    attrs.override_redirect = True;
+    XChangeWindowAttributes(display, exe_dialog_window, CWOverrideRedirect, &attrs);
+
+    /* Select events */
+    XSelectInput(display, exe_dialog_window,
+        ExposureMask | KeyPressMask | ButtonPressMask);
+
+    XMapRaised(display, exe_dialog_window);
+
+    /* Grab keyboard focus */
+    XSetInputFocus(display, exe_dialog_window, RevertToPointerRoot, CurrentTime);
+
+    exe_dialog_active = 1;
+
+    /* Draw initial content */
+    ui_exe_dialog_draw();
+}
+
+void ui_hide_exe_dialog(void) {
+    if (!exe_dialog_active) return;
+
+    XDestroyWindow(display, exe_dialog_window);
+    exe_dialog_window = 0;
+    exe_dialog_active = 0;
+}
+
+int ui_exe_dialog_visible(void) {
+    return exe_dialog_active;
+}
+
+Window ui_exe_dialog_window(void) {
+    return exe_dialog_window;
+}
+
+void ui_exe_dialog_draw(void) {
+    if (!exe_dialog_active || !exe_dialog_window) return;
+
+    Visual *visual = DefaultVisual(display, visual_screen);
+    cairo_surface_t *surface = cairo_xlib_surface_create(
+        display, exe_dialog_window, visual,
+        DIALOG_WIDTH, DIALOG_HEIGHT
+    );
+    cairo_t *cr = cairo_create(surface);
+
+    /* Background */
+    cairo_set_source_rgb(cr, 0.18, 0.18, 0.18);
+    cairo_paint(cr);
+
+    /* Title */
+    cairo_set_source_rgb(cr, 0.9, 0.9, 0.9);
+    cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
+    cairo_set_font_size(cr, 14);
+    cairo_move_to(cr, 15, 25);
+    cairo_show_text(cr, "Execute Command:");
+
+    /* Input field background */
+    cairo_set_source_rgb(cr, 0.1, 0.1, 0.1);
+    cairo_rectangle(cr, 15, 40, DIALOG_WIDTH - 30, 30);
+    cairo_fill(cr);
+
+    /* Input field border */
+    cairo_set_source_rgb(cr, 0.4, 0.4, 0.4);
+    cairo_set_line_width(cr, 1);
+    cairo_rectangle(cr, 15, 40, DIALOG_WIDTH - 30, 30);
+    cairo_stroke(cr);
+
+    /* Input text */
+    cairo_set_source_rgb(cr, 0.0, 1.0, 0.0);  /* Green text */
+    cairo_select_font_face(cr, "Monospace", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
+    cairo_set_font_size(cr, 14);
+    cairo_move_to(cr, 20, 60);
+    cairo_show_text(cr, exe_input);
+
+    /* Cursor */
+    cairo_text_extents_t extents;
+    char temp[INPUT_MAX];
+    strncpy(temp, exe_input, exe_cursor);
+    temp[exe_cursor] = '\0';
+    cairo_text_extents(cr, temp, &extents);
+
+    cairo_set_source_rgb(cr, 0.0, 1.0, 0.0);
+    cairo_rectangle(cr, 20 + extents.x_advance, 47, 2, 18);
+    cairo_fill(cr);
+
+    /* Hint text */
+    cairo_set_source_rgb(cr, 0.5, 0.5, 0.5);
+    cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
+    cairo_set_font_size(cr, 11);
+    cairo_move_to(cr, 15, 95);
+    cairo_show_text(cr, "Enter = Execute  |  Escape = Cancel");
+
+    /* Cleanup */
+    cairo_destroy(cr);
+    cairo_surface_destroy(surface);
+    XFlush(display);
+}
+
+void ui_exe_dialog_handle_key(XKeyEvent *ev) {
+    if (!exe_dialog_active) return;
+
+    char buf[32];
+    KeySym keysym;
+    int len = XLookupString(ev, buf, sizeof(buf), &keysym, NULL);
+
+    if (keysym == XK_Escape) {
+        /* Cancel */
+        ui_hide_exe_dialog();
+        return;
+    }
+
+    if (keysym == XK_Return || keysym == XK_KP_Enter) {
+        /* Execute command */
+        if (strlen(exe_input) > 0) {
+            printf("Executing: %s\n", exe_input);
+            if (fork() == 0) {
+                setsid();
+                execlp("/bin/sh", "sh", "-c", exe_input, NULL);
+                exit(1);
+            }
+        }
+        ui_hide_exe_dialog();
+        return;
+    }
+
+    if (keysym == XK_BackSpace) {
+        /* Delete character */
+        if (exe_cursor > 0) {
+            memmove(&exe_input[exe_cursor - 1], &exe_input[exe_cursor],
+                    strlen(exe_input) - exe_cursor + 1);
+            exe_cursor--;
+            ui_exe_dialog_draw();
+        }
+        return;
+    }
+
+    if (keysym == XK_Delete) {
+        /* Delete forward */
+        if (exe_cursor < (int)strlen(exe_input)) {
+            memmove(&exe_input[exe_cursor], &exe_input[exe_cursor + 1],
+                    strlen(exe_input) - exe_cursor);
+            ui_exe_dialog_draw();
+        }
+        return;
+    }
+
+    if (keysym == XK_Left) {
+        if (exe_cursor > 0) {
+            exe_cursor--;
+            ui_exe_dialog_draw();
+        }
+        return;
+    }
+
+    if (keysym == XK_Right) {
+        if (exe_cursor < (int)strlen(exe_input)) {
+            exe_cursor++;
+            ui_exe_dialog_draw();
+        }
+        return;
+    }
+
+    if (keysym == XK_Home) {
+        exe_cursor = 0;
+        ui_exe_dialog_draw();
+        return;
+    }
+
+    if (keysym == XK_End) {
+        exe_cursor = strlen(exe_input);
+        ui_exe_dialog_draw();
+        return;
+    }
+
+    /* Regular character input */
+    if (len > 0 && buf[0] >= 32 && buf[0] < 127) {
+        int input_len = strlen(exe_input);
+        if (input_len < INPUT_MAX - 1) {
+            memmove(&exe_input[exe_cursor + 1], &exe_input[exe_cursor],
+                    input_len - exe_cursor + 1);
+            exe_input[exe_cursor] = buf[0];
+            exe_cursor++;
+            ui_exe_dialog_draw();
+        }
+    }
 }
