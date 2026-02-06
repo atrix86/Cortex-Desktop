@@ -20,6 +20,7 @@ static int running = 1;
 /* IPC Atoms */
 static Atom atom_cortex_cmd;      /* _CORTEX_CMD - command message */
 static Atom atom_cortex_response; /* _CORTEX_RESPONSE - response property */
+static Atom atom_cortex_spawn;    /* _CORTEX_SPAWN - spawn command string */
 
 /* IPC Commands (sent in data.l[0]) */
 #define CORTEX_CMD_EXIT         1
@@ -78,6 +79,7 @@ int wm_init(void) {
     /* Initialize IPC atoms */
     atom_cortex_cmd = XInternAtom(display, "_CORTEX_CMD", False);
     atom_cortex_response = XInternAtom(display, "_CORTEX_RESPONSE", False);
+    atom_cortex_spawn = XInternAtom(display, "_CORTEX_SPAWN", False);
 
     printf("wm_init() - Display opened: %dx%d\n", screen_width, screen_height);
     printf("wm_init() - IPC atoms initialized\n");
@@ -121,6 +123,9 @@ int wm_become_wm(void) {
     printf("wm_become_wm() - Registered as window manager\n");
     return 0;
 }
+
+/* Forward declaration for spawn */
+static void spawn(const char *cmd);
 
 /* IPC: Set response property on root window */
 static void ipc_set_response(const char *response) {
@@ -194,9 +199,27 @@ static void handle_client_message(XClientMessageEvent *ev) {
         }
 
         case CORTEX_CMD_SPAWN: {
-            /* arg1 = pointer to command string stored in property */
-            /* For simplicity, spawn is handled via separate tool */
-            ipc_set_response("ERR:use cexe for spawn");
+            /* Read command from _CORTEX_SPAWN property on root */
+            Atom actual_type;
+            int actual_format;
+            unsigned long nitems, bytes_after;
+            unsigned char *cmd_data = NULL;
+
+            int result = XGetWindowProperty(display, root, atom_cortex_spawn,
+                                            0, 1024, True, XA_STRING,
+                                            &actual_type, &actual_format,
+                                            &nitems, &bytes_after, &cmd_data);
+
+            if (result == Success && cmd_data && nitems > 0) {
+                char *cmd = (char*)cmd_data;
+                printf("IPC Spawn: %s\n", cmd);
+                spawn(cmd);
+                XFree(cmd_data);
+                ipc_set_response("OK:spawned");
+            } else {
+                if (cmd_data) XFree(cmd_data);
+                ipc_set_response("ERR:no command in _CORTEX_SPAWN");
+            }
             break;
         }
 

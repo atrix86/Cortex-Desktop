@@ -1,7 +1,5 @@
 /* cmcp - Cortex MCP Control
- * Control panel for MCP daemon
- *
- * Shows status and allows start/stop of cmcpd
+ * Control panel for multiple MCP daemon instances
  */
 
 #include <stdio.h>
@@ -9,6 +7,7 @@
 #include <string.h>
 #include <unistd.h>
 #include <signal.h>
+#include <dirent.h>
 #include <sys/stat.h>
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
@@ -17,11 +16,11 @@
 #include <cairo/cairo.h>
 #include <cairo/cairo-xlib.h>
 
-#define WINDOW_WIDTH 300
-#define WINDOW_HEIGHT 150
-#define PID_FILE "/tmp/cmcpd.pid"
+#define WINDOW_WIDTH 350
+#define WINDOW_HEIGHT 280
+#define SERVERS_DIR "/tmp/cmcpd-servers"
 #define DAEMON_PATH "/opt/cortex-c/tools/cmcpd"
-#define DEFAULT_PORT 8081
+#define MAX_SERVERS 10
 
 static Display *display;
 static Window window;
@@ -29,71 +28,122 @@ static int screen;
 static Visual *visual;
 static int running = 1;
 
-static int daemon_port = DEFAULT_PORT;
-static int daemon_running = 0;
-static pid_t daemon_pid = 0;
+/* Server info */
+typedef struct {
+    int port;
+    int pid;
+    char id[16];
+    int active;
+} ServerInfo;
+
+static ServerInfo servers[MAX_SERVERS];
+static int server_count = 0;
+static int selected_server = -1;
+
+/* Port input */
+static char port_input[8] = "8081";
 
 /* Button areas */
-static struct { int x, y, w, h; } btn_start = {20, 90, 80, 30};
-static struct { int x, y, w, h; } btn_stop = {110, 90, 80, 30};
-static struct { int x, y, w, h; } btn_close = {200, 90, 80, 30};
+static struct { int x, y, w, h; } btn_start = {20, 230, 80, 35};
+static struct { int x, y, w, h; } btn_stop = {110, 230, 80, 35};
+static struct { int x, y, w, h; } btn_close = {250, 230, 80, 35};
 
-/* Check if daemon is running */
-static void check_daemon_status(void) {
-    FILE *f = fopen(PID_FILE, "r");
-    if (!f) {
-        daemon_running = 0;
-        daemon_pid = 0;
-        return;
-    }
+/* Scan for active servers */
+static void scan_servers(void) {
+    server_count = 0;
+    memset(servers, 0, sizeof(servers));
 
-    if (fscanf(f, "%d", &daemon_pid) == 1) {
-        /* Check if process exists */
-        if (kill(daemon_pid, 0) == 0) {
-            daemon_running = 1;
-        } else {
-            daemon_running = 0;
-            daemon_pid = 0;
-            /* Clean up stale PID file */
-            unlink(PID_FILE);
+    DIR *dir = opendir(SERVERS_DIR);
+    if (!dir) return;
+
+    struct dirent *entry;
+    while ((entry = readdir(dir)) != NULL && server_count < MAX_SERVERS) {
+        if (entry->d_name[0] == '.') continue;
+
+        char path[256];
+        snprintf(path, sizeof(path), "%s/%s", SERVERS_DIR, entry->d_name);
+
+        FILE *f = fopen(path, "r");
+        if (!f) continue;
+
+        char buf[256];
+        if (fgets(buf, sizeof(buf), f)) {
+            /* Parse JSON: {"id":"xxx","port":8081,"pid":1234} */
+            ServerInfo *s = &servers[server_count];
+
+            char *id_start = strstr(buf, "\"id\":\"");
+            if (id_start) {
+                id_start += 6;
+                char *id_end = strchr(id_start, '"');
+                if (id_end) {
+                    int len = id_end - id_start;
+                    if (len > 15) len = 15;
+                    strncpy(s->id, id_start, len);
+                }
+            }
+
+            char *port_start = strstr(buf, "\"port\":");
+            if (port_start) {
+                s->port = atoi(port_start + 7);
+            }
+
+            char *pid_start = strstr(buf, "\"pid\":");
+            if (pid_start) {
+                s->pid = atoi(pid_start + 6);
+            }
+
+            /* Check if process is still running */
+            if (s->pid > 0 && kill(s->pid, 0) == 0) {
+                s->active = 1;
+                server_count++;
+            } else {
+                /* Clean up stale file */
+                fclose(f);
+                unlink(path);
+                continue;
+            }
         }
+        fclose(f);
     }
-    fclose(f);
+    closedir(dir);
 }
 
-/* Start daemon */
-static void start_daemon(void) {
-    if (daemon_running) return;
+/* Start new daemon */
+static void start_daemon(int port) {
+    /* Check if port already in use */
+    for (int i = 0; i < server_count; i++) {
+        if (servers[i].port == port && servers[i].active) {
+            return;  /* Already running */
+        }
+    }
 
     pid_t pid = fork();
     if (pid == 0) {
-        /* Child process */
         setsid();
-
-        /* Redirect output to log */
         freopen("/tmp/cmcpd.log", "a", stdout);
         freopen("/tmp/cmcpd.log", "a", stderr);
 
         char port_str[16];
-        snprintf(port_str, sizeof(port_str), "%d", daemon_port);
+        snprintf(port_str, sizeof(port_str), "%d", port);
 
         execlp("python3", "python3", DAEMON_PATH, "--port", port_str, NULL);
         perror("exec failed");
         exit(1);
     }
 
-    /* Wait a moment for daemon to start */
     usleep(500000);
-    check_daemon_status();
+    scan_servers();
 }
 
 /* Stop daemon */
-static void stop_daemon(void) {
-    if (!daemon_running || daemon_pid == 0) return;
+static void stop_daemon(int index) {
+    if (index < 0 || index >= server_count) return;
+    if (!servers[index].active) return;
 
-    kill(daemon_pid, SIGTERM);
+    kill(servers[index].pid, SIGTERM);
     usleep(200000);
-    check_daemon_status();
+    scan_servers();
+    selected_server = -1;
 }
 
 /* Draw UI */
@@ -111,68 +161,110 @@ static void draw(void) {
     cairo_set_source_rgb(cr, 0.9, 0.9, 0.9);
     cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
     cairo_set_font_size(cr, 14);
-    cairo_move_to(cr, 20, 30);
-    cairo_show_text(cr, "MCP Server Control");
+    cairo_move_to(cr, 20, 25);
+    cairo_show_text(cr, "MCP Servers");
 
-    /* Status */
-    cairo_set_font_size(cr, 12);
+    /* Server list header */
+    cairo_set_font_size(cr, 10);
+    cairo_set_source_rgb(cr, 0.5, 0.5, 0.5);
+    cairo_move_to(cr, 20, 50);
+    cairo_show_text(cr, "PORT");
+    cairo_move_to(cr, 80, 50);
+    cairo_show_text(cr, "ID");
+    cairo_move_to(cr, 180, 50);
+    cairo_show_text(cr, "PID");
+    cairo_move_to(cr, 250, 50);
+    cairo_show_text(cr, "STATUS");
+
+    /* Server list */
+    cairo_select_font_face(cr, "Monospace", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
+    cairo_set_font_size(cr, 11);
+
+    int y = 70;
+    for (int i = 0; i < server_count && i < 5; i++) {
+        /* Selection highlight */
+        if (i == selected_server) {
+            cairo_set_source_rgb(cr, 0.2, 0.3, 0.4);
+            cairo_rectangle(cr, 15, y - 12, WINDOW_WIDTH - 30, 18);
+            cairo_fill(cr);
+        }
+
+        cairo_set_source_rgb(cr, 0.8, 0.8, 0.8);
+
+        char buf[32];
+        snprintf(buf, sizeof(buf), "%d", servers[i].port);
+        cairo_move_to(cr, 20, y);
+        cairo_show_text(cr, buf);
+
+        cairo_move_to(cr, 80, y);
+        cairo_show_text(cr, servers[i].id);
+
+        snprintf(buf, sizeof(buf), "%d", servers[i].pid);
+        cairo_move_to(cr, 180, y);
+        cairo_show_text(cr, buf);
+
+        if (servers[i].active) {
+            cairo_set_source_rgb(cr, 0.0, 0.8, 0.0);
+            cairo_move_to(cr, 250, y);
+            cairo_show_text(cr, "RUNNING");
+        }
+
+        y += 20;
+    }
+
+    if (server_count == 0) {
+        cairo_set_source_rgb(cr, 0.5, 0.5, 0.5);
+        cairo_move_to(cr, 20, 70);
+        cairo_show_text(cr, "(no servers running)");
+    }
+
+    /* Port input */
     cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
-
-    cairo_move_to(cr, 20, 55);
+    cairo_set_font_size(cr, 11);
     cairo_set_source_rgb(cr, 0.7, 0.7, 0.7);
-    cairo_show_text(cr, "Status:");
+    cairo_move_to(cr, 20, 200);
+    cairo_show_text(cr, "New Port:");
 
-    cairo_move_to(cr, 80, 55);
-    if (daemon_running) {
-        cairo_set_source_rgb(cr, 0.0, 0.8, 0.0);
-        cairo_show_text(cr, "Running");
-    } else {
-        cairo_set_source_rgb(cr, 0.8, 0.0, 0.0);
-        cairo_show_text(cr, "Stopped");
-    }
+    /* Input field */
+    cairo_set_source_rgb(cr, 0.08, 0.08, 0.08);
+    cairo_rectangle(cr, 90, 185, 80, 22);
+    cairo_fill(cr);
+    cairo_set_source_rgb(cr, 0.3, 0.5, 0.3);
+    cairo_rectangle(cr, 90, 185, 80, 22);
+    cairo_stroke(cr);
 
-    /* Port info */
-    cairo_move_to(cr, 20, 75);
-    cairo_set_source_rgb(cr, 0.7, 0.7, 0.7);
-    char port_info[64];
-    if (daemon_running) {
-        snprintf(port_info, sizeof(port_info), "Port: %d  PID: %d", daemon_port, daemon_pid);
-    } else {
-        snprintf(port_info, sizeof(port_info), "Port: %d", daemon_port);
-    }
-    cairo_show_text(cr, port_info);
+    cairo_set_source_rgb(cr, 0.0, 1.0, 0.0);
+    cairo_select_font_face(cr, "Monospace", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
+    cairo_move_to(cr, 95, 201);
+    cairo_show_text(cr, port_input);
 
-    /* Buttons */
     /* Start button */
-    if (daemon_running) {
-        cairo_set_source_rgb(cr, 0.2, 0.2, 0.2);
-    } else {
-        cairo_set_source_rgb(cr, 0.0, 0.4, 0.0);
-    }
+    cairo_set_source_rgb(cr, 0.0, 0.4, 0.0);
     cairo_rectangle(cr, btn_start.x, btn_start.y, btn_start.w, btn_start.h);
     cairo_fill(cr);
     cairo_set_source_rgb(cr, 0.0, 0.6, 0.0);
     cairo_rectangle(cr, btn_start.x, btn_start.y, btn_start.w, btn_start.h);
     cairo_stroke(cr);
-
     cairo_set_source_rgb(cr, 0.9, 0.9, 0.9);
-    cairo_move_to(cr, btn_start.x + 20, btn_start.y + 20);
+    cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
+    cairo_set_font_size(cr, 11);
+    cairo_move_to(cr, btn_start.x + 20, btn_start.y + 22);
     cairo_show_text(cr, "Start");
 
     /* Stop button */
-    if (!daemon_running) {
-        cairo_set_source_rgb(cr, 0.2, 0.2, 0.2);
+    int can_stop = (selected_server >= 0 && selected_server < server_count);
+    if (can_stop) {
+        cairo_set_source_rgb(cr, 0.5, 0.0, 0.0);
     } else {
-        cairo_set_source_rgb(cr, 0.4, 0.0, 0.0);
+        cairo_set_source_rgb(cr, 0.2, 0.2, 0.2);
     }
     cairo_rectangle(cr, btn_stop.x, btn_stop.y, btn_stop.w, btn_stop.h);
     cairo_fill(cr);
     cairo_set_source_rgb(cr, 0.6, 0.0, 0.0);
     cairo_rectangle(cr, btn_stop.x, btn_stop.y, btn_stop.w, btn_stop.h);
     cairo_stroke(cr);
-
     cairo_set_source_rgb(cr, 0.9, 0.9, 0.9);
-    cairo_move_to(cr, btn_stop.x + 22, btn_stop.y + 20);
+    cairo_move_to(cr, btn_stop.x + 22, btn_stop.y + 22);
     cairo_show_text(cr, "Stop");
 
     /* Close button */
@@ -182,9 +274,8 @@ static void draw(void) {
     cairo_set_source_rgb(cr, 0.5, 0.5, 0.5);
     cairo_rectangle(cr, btn_close.x, btn_close.y, btn_close.w, btn_close.h);
     cairo_stroke(cr);
-
     cairo_set_source_rgb(cr, 0.9, 0.9, 0.9);
-    cairo_move_to(cr, btn_close.x + 18, btn_close.y + 20);
+    cairo_move_to(cr, btn_close.x + 18, btn_close.y + 22);
     cairo_show_text(cr, "Close");
 
     cairo_destroy(cr);
@@ -192,55 +283,89 @@ static void draw(void) {
     XFlush(display);
 }
 
-/* Check if point is in button */
-static int in_button(int x, int y, int bx, int by, int bw, int bh) {
-    return x >= bx && x <= bx + bw && y >= by && y <= by + bh;
+/* Check if point in rect */
+static int in_rect(int x, int y, int rx, int ry, int rw, int rh) {
+    return x >= rx && x <= rx + rw && y >= ry && y <= ry + rh;
 }
 
-/* Handle mouse click */
+/* Handle click */
 static void handle_click(int x, int y) {
-    if (in_button(x, y, btn_start.x, btn_start.y, btn_start.w, btn_start.h)) {
-        if (!daemon_running) {
-            start_daemon();
+    /* Check server list clicks */
+    if (x >= 15 && x <= WINDOW_WIDTH - 15 && y >= 55 && y < 55 + server_count * 20) {
+        selected_server = (y - 55) / 20;
+        if (selected_server >= server_count) selected_server = -1;
+        draw();
+        return;
+    }
+
+    /* Start button */
+    if (in_rect(x, y, btn_start.x, btn_start.y, btn_start.w, btn_start.h)) {
+        int port = atoi(port_input);
+        if (port > 0 && port < 65536) {
+            start_daemon(port);
             draw();
         }
-    } else if (in_button(x, y, btn_stop.x, btn_stop.y, btn_stop.w, btn_stop.h)) {
-        if (daemon_running) {
-            stop_daemon();
+        return;
+    }
+
+    /* Stop button */
+    if (in_rect(x, y, btn_stop.x, btn_stop.y, btn_stop.w, btn_stop.h)) {
+        if (selected_server >= 0) {
+            stop_daemon(selected_server);
             draw();
         }
-    } else if (in_button(x, y, btn_close.x, btn_close.y, btn_close.w, btn_close.h)) {
+        return;
+    }
+
+    /* Close button */
+    if (in_rect(x, y, btn_close.x, btn_close.y, btn_close.w, btn_close.h)) {
         running = 0;
     }
 }
 
-/* Handle key press */
+/* Handle key */
 static void handle_key(XKeyEvent *ev) {
+    char buf[8];
     KeySym keysym;
-    XLookupString(ev, NULL, 0, &keysym, NULL);
+    int len = XLookupString(ev, buf, sizeof(buf), &keysym, NULL);
 
-    if (keysym == XK_Escape || keysym == XK_q) {
+    if (keysym == XK_Escape) {
         running = 0;
-    } else if (keysym == XK_s) {
-        start_daemon();
-        draw();
-    } else if (keysym == XK_x) {
-        stop_daemon();
-        draw();
+        return;
+    }
+
+    if (keysym == XK_Return) {
+        int port = atoi(port_input);
+        if (port > 0 && port < 65536) {
+            start_daemon(port);
+            draw();
+        }
+        return;
+    }
+
+    if (keysym == XK_BackSpace) {
+        int plen = strlen(port_input);
+        if (plen > 0) {
+            port_input[plen - 1] = '\0';
+            draw();
+        }
+        return;
+    }
+
+    /* Number input */
+    if (len > 0 && buf[0] >= '0' && buf[0] <= '9') {
+        int plen = strlen(port_input);
+        if (plen < 5) {
+            port_input[plen] = buf[0];
+            port_input[plen + 1] = '\0';
+            draw();
+        }
     }
 }
 
-int main(int argc, char *argv[]) {
-    /* Parse port argument */
-    if (argc > 1) {
-        daemon_port = atoi(argv[1]);
-        if (daemon_port <= 0 || daemon_port > 65535) {
-            daemon_port = DEFAULT_PORT;
-        }
-    }
-
-    /* Check initial daemon status */
-    check_daemon_status();
+int main(void) {
+    /* Initial scan */
+    scan_servers();
 
     /* Open display */
     display = XOpenDisplay(NULL);
@@ -281,26 +406,20 @@ int main(int argc, char *argv[]) {
 
     /* Mark as dialog */
     Atom atom_type = XInternAtom(display, "_CORTEX_WINDOW_TYPE", False);
-    long win_type = 1;  /* WIN_DIALOG */
+    long win_type = 1;
     XChangeProperty(display, window, atom_type, XA_CARDINAL, 32,
                     PropModeReplace, (unsigned char*)&win_type, 1);
 
-    /* Select events */
     XSelectInput(display, window, ExposureMask | KeyPressMask | ButtonPressMask);
-
-    /* Map window */
     XMapWindow(display, window);
 
-    /* Event loop */
     XEvent ev;
     while (running) {
         XNextEvent(display, &ev);
 
         switch (ev.type) {
             case Expose:
-                if (ev.xexpose.count == 0) {
-                    draw();
-                }
+                if (ev.xexpose.count == 0) draw();
                 break;
             case KeyPress:
                 handle_key(&ev.xkey);
@@ -315,6 +434,5 @@ int main(int argc, char *argv[]) {
 
     XDestroyWindow(display, window);
     XCloseDisplay(display);
-
     return 0;
 }

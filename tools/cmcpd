@@ -4,15 +4,17 @@ cmcpd - Cortex MCP Daemon
 HTTP-based MCP server for remote control of Cortex WM
 
 Usage:
-  cmcpd [--port PORT] [--host HOST]
+  cmcpd [--port PORT] [--host HOST] [--id ID]
 
-Default: http://0.0.0.0:8080
+Default: http://0.0.0.0:8081, random ID
 """
 
 import argparse
 import json
 import os
+import random
 import signal
+import string
 import subprocess
 import sys
 from http.server import HTTPServer, BaseHTTPRequestHandler
@@ -20,7 +22,11 @@ from typing import Any
 
 # Path to ccmd tool
 CCMD_PATH = "/opt/cortex-c/tools/ccmd"
-PID_FILE = "/tmp/cmcpd.pid"
+SERVERS_DIR = "/tmp/cmcpd-servers"
+
+# Server instance info (set in main)
+SERVER_ID = ""
+SERVER_PORT = 0
 
 # ============================================================
 # IPC Bridge
@@ -82,6 +88,9 @@ def resize_window(window_id: int, width: int, height: int) -> dict:
 def exit_wm() -> dict:
     return run_ccmd("exit")
 
+def spawn(command: str) -> dict:
+    return run_ccmd("spawn", command)
+
 
 TOOLS = {
     "list_windows": {
@@ -130,6 +139,13 @@ TOOLS = {
         "description": "Shutdown the Cortex Window Manager",
         "parameters": {},
         "handler": exit_wm
+    },
+    "spawn": {
+        "description": "Spawn a program (e.g., firefox, xterm)",
+        "parameters": {
+            "command": {"type": "string", "description": "Command to execute"}
+        },
+        "handler": spawn
     }
 }
 
@@ -227,7 +243,7 @@ class MCPHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         """Handle GET requests."""
         if self.path == '/health':
-            self.send_json({"status": "ok", "server": "cmcpd"})
+            self.send_json({"status": "ok", "server": "cmcpd", "id": SERVER_ID, "port": SERVER_PORT})
         elif self.path == '/tools':
             tools_list = [{"name": n, "description": i["description"]} for n, i in TOOLS.items()]
             self.send_json({"tools": tools_list})
@@ -275,50 +291,78 @@ class MCPHandler(BaseHTTPRequestHandler):
 # Daemon Management
 # ============================================================
 
-def write_pid():
-    with open(PID_FILE, 'w') as f:
-        f.write(str(os.getpid()))
+def generate_id(length=8):
+    """Generate random alphanumeric ID."""
+    chars = string.ascii_lowercase + string.digits
+    return ''.join(random.choice(chars) for _ in range(length))
 
-def remove_pid():
-    if os.path.exists(PID_FILE):
-        os.remove(PID_FILE)
+def get_server_file():
+    """Get path to this server's info file."""
+    return os.path.join(SERVERS_DIR, f"{SERVER_PORT}.json")
+
+def write_server_info():
+    """Write server info to discoverable location."""
+    os.makedirs(SERVERS_DIR, exist_ok=True)
+    info = {
+        "id": SERVER_ID,
+        "port": SERVER_PORT,
+        "pid": os.getpid()
+    }
+    with open(get_server_file(), 'w') as f:
+        json.dump(info, f)
+
+def remove_server_info():
+    """Remove server info file."""
+    server_file = get_server_file()
+    if os.path.exists(server_file):
+        os.remove(server_file)
 
 def signal_handler(sig, frame):
     print("\nShutting down...")
-    remove_pid()
+    remove_server_info()
     sys.exit(0)
 
 
 def main():
+    global SERVER_ID, SERVER_PORT
+
     parser = argparse.ArgumentParser(description='Cortex MCP Daemon')
     parser.add_argument('--port', type=int, default=8081, help='Port to listen on')
     parser.add_argument('--host', default='0.0.0.0', help='Host to bind to')
+    parser.add_argument('--id', default=None, help='Server ID (random if not specified)')
     args = parser.parse_args()
+
+    # Set global server info
+    SERVER_PORT = args.port
+    SERVER_ID = args.id if args.id else generate_id()
 
     # Setup signal handlers
     signal.signal(signal.SIGINT, signal_handler)
     signal.signal(signal.SIGTERM, signal_handler)
 
-    # Write PID file
-    write_pid()
+    # Write server info
+    write_server_info()
 
     # Start server
     server = HTTPServer((args.host, args.port), MCPHandler)
-    print(f"Cortex MCP Daemon started on http://{args.host}:{args.port}")
-    print(f"PID: {os.getpid()}")
+    print(f"Cortex MCP Daemon started")
+    print(f"  ID:   {SERVER_ID}")
+    print(f"  Port: {SERVER_PORT}")
+    print(f"  PID:  {os.getpid()}")
+    print(f"  URL:  http://{args.host}:{args.port}")
     print(f"Endpoints:")
-    print(f"  GET  /health     - Health check")
-    print(f"  GET  /tools      - List tools")
-    print(f"  GET  /windows    - List windows")
-    print(f"  GET  /focused    - Get focused window")
-    print(f"  POST /mcp        - MCP JSON-RPC")
+    print(f"  GET  /health      - Health check (includes ID)")
+    print(f"  GET  /tools       - List tools")
+    print(f"  GET  /windows     - List windows")
+    print(f"  GET  /focused     - Get focused window")
+    print(f"  POST /mcp         - MCP JSON-RPC")
     print(f"  POST /call/<tool> - Direct tool call")
     print()
 
     try:
         server.serve_forever()
     finally:
-        remove_pid()
+        remove_server_info()
 
 
 if __name__ == "__main__":

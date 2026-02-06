@@ -9,6 +9,7 @@
  *   ccmd focused                 - Get focused window (JSON)
  *   ccmd move <id> <x> <y>       - Move window
  *   ccmd resize <id> <w> <h>     - Resize window
+ *   ccmd spawn <command>         - Spawn a program
  */
 
 #include <stdio.h>
@@ -32,6 +33,7 @@ static Display *display;
 static Window root;
 static Atom atom_cortex_cmd;
 static Atom atom_cortex_response;
+static Atom atom_cortex_spawn;
 
 /* Send command to WM */
 static void send_cmd(int cmd, long arg1, long arg2, long arg3) {
@@ -100,10 +102,11 @@ static void usage(const char *prog) {
     fprintf(stderr, "  focused                 Get focused window (JSON)\n");
     fprintf(stderr, "  move <id> <x> <y>       Move window to position\n");
     fprintf(stderr, "  resize <id> <w> <h>     Resize window\n");
+    fprintf(stderr, "  spawn <command>         Spawn a program\n");
     fprintf(stderr, "\nExamples:\n");
     fprintf(stderr, "  %s list\n", prog);
     fprintf(stderr, "  %s focus 12345678\n", prog);
-    fprintf(stderr, "  %s move 12345678 100 200\n", prog);
+    fprintf(stderr, "  %s spawn firefox\n", prog);
 }
 
 int main(int argc, char *argv[]) {
@@ -124,6 +127,7 @@ int main(int argc, char *argv[]) {
     /* Get atoms */
     atom_cortex_cmd = XInternAtom(display, "_CORTEX_CMD", False);
     atom_cortex_response = XInternAtom(display, "_CORTEX_RESPONSE", False);
+    atom_cortex_spawn = XInternAtom(display, "_CORTEX_SPAWN", False);
 
     /* Clear any old response */
     XDeleteProperty(display, root, atom_cortex_response);
@@ -190,6 +194,27 @@ int main(int argc, char *argv[]) {
         long w = strtol(argv[3], NULL, 0);
         long h = strtol(argv[4], NULL, 0);
         send_cmd(CORTEX_CMD_RESIZE_WINDOW, wid, w, h);
+        response = read_response(1000);
+        if (response) printf("%s\n", response);
+
+    } else if (strcmp(cmd, "spawn") == 0) {
+        if (argc < 3) {
+            fprintf(stderr, "Usage: %s spawn <command>\n", argv[0]);
+            return 1;
+        }
+        /* Build command string from remaining args */
+        char spawn_cmd[1024] = "";
+        for (int i = 2; i < argc; i++) {
+            if (i > 2) strcat(spawn_cmd, " ");
+            strcat(spawn_cmd, argv[i]);
+        }
+        /* Set command in _CORTEX_SPAWN property */
+        XChangeProperty(display, root, atom_cortex_spawn,
+                        XA_STRING, 8, PropModeReplace,
+                        (unsigned char*)spawn_cmd, strlen(spawn_cmd));
+        XFlush(display);
+        /* Send spawn command */
+        send_cmd(CORTEX_CMD_SPAWN, 0, 0, 0);
         response = read_response(1000);
         if (response) printf("%s\n", response);
 
