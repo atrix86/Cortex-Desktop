@@ -23,6 +23,7 @@ from typing import Any
 # Path to tools
 CCMD_PATH = "/opt/cortex-c/tools/ccmd"
 CBASH_PATH = "/opt/cortex-c/tools/cbash"
+CTERM_PATH = "/opt/cortex-c/tools/cterm"
 SERVERS_DIR = "/tmp/cmcpd-servers"
 
 # Server instance info (set in main)
@@ -113,6 +114,101 @@ def run_bash(command: str) -> dict:
         return {"success": False, "error": str(e)}
 
 
+# ============================================================
+# Shared Terminal Functions
+# ============================================================
+
+def run_cterm(*args: str) -> dict[str, Any]:
+    """Run cterm command and return result."""
+    try:
+        result = subprocess.run(
+            [CTERM_PATH, f"--id={SERVER_ID}", *args],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            env={**os.environ, "DISPLAY": os.environ.get("DISPLAY", ":0")}
+        )
+        output = result.stdout.strip()
+        if result.returncode != 0:
+            return {"success": False, "error": result.stderr.strip() or output}
+        return {"success": True, "output": output}
+    except subprocess.TimeoutExpired:
+        return {"success": False, "error": "Command timed out"}
+    except Exception as e:
+        return {"success": False, "error": str(e)}
+
+
+def shared_open(command: str = "/bin/bash") -> dict:
+    """Open a shared terminal with specified command."""
+    return run_cterm("open", command)
+
+
+def shared_read() -> dict:
+    """Read the current screen content of the shared terminal."""
+    result = run_cterm("read")
+    if result.get("success") and "output" in result:
+        output = result["output"]
+        # Parse the output: first line is SIZE:cols,rows, rest is screen content
+        lines = output.split("\n")
+        if lines and lines[0].startswith("SIZE:"):
+            size_info = lines[0][5:].split(",")
+            cols = int(size_info[0]) if len(size_info) > 0 else 80
+            rows = int(size_info[1]) if len(size_info) > 1 else 24
+            screen_lines = lines[1:rows+1]  # Get exactly 'rows' lines
+            return {
+                "success": True,
+                "cols": cols,
+                "rows": rows,
+                "screen": "\n".join(screen_lines)
+            }
+    return result
+
+
+def shared_write(text: str) -> dict:
+    """Send input text to the shared terminal.
+
+    Escape sequences in text:
+    - \\n → newline (Enter)
+    - \\t → tab
+    - \\e → escape key
+    - \\r → carriage return
+    """
+    # Convert escape sequences from string representation to actual characters
+    text = text.replace("\\n", "\n")
+    text = text.replace("\\t", "\t")
+    text = text.replace("\\r", "\r")
+    text = text.replace("\\e", "\x1b")
+    return run_cterm("write", text)
+
+
+def shared_cursor() -> dict:
+    """Get the current cursor position in the shared terminal."""
+    result = run_cterm("cursor")
+    if result.get("success") and "output" in result:
+        output = result["output"]
+        if output.startswith("CURSOR:"):
+            pos = output[7:].split(",")
+            return {
+                "success": True,
+                "x": int(pos[0]) if len(pos) > 0 else 0,
+                "y": int(pos[1]) if len(pos) > 1 else 0
+            }
+    return result
+
+
+def shared_close() -> dict:
+    """Close the shared terminal."""
+    return run_cterm("close")
+
+
+def shared_status() -> dict:
+    """Check if the shared terminal is running."""
+    result = run_cterm("status")
+    if result.get("success"):
+        return {"success": True, "running": result.get("output") == "RUNNING"}
+    return result
+
+
 TOOLS = {
     "list_windows": {
         "description": "List all managed windows with their properties",
@@ -174,6 +270,40 @@ TOOLS = {
             "command": {"type": "string", "description": "Bash command to execute"}
         },
         "handler": run_bash
+    },
+    "shared_open": {
+        "description": "Open a shared terminal where you can interact with console programs (vim, python, htop, etc.)",
+        "parameters": {
+            "command": {"type": "string", "description": "Command to run (default: /bin/bash)"}
+        },
+        "handler": shared_open
+    },
+    "shared_read": {
+        "description": "Read the current screen content of the shared terminal",
+        "parameters": {},
+        "handler": shared_read
+    },
+    "shared_write": {
+        "description": "Send input/keystrokes to the shared terminal (use \\n for Enter, \\e for Escape)",
+        "parameters": {
+            "text": {"type": "string", "description": "Text to type into the terminal"}
+        },
+        "handler": shared_write
+    },
+    "shared_cursor": {
+        "description": "Get the current cursor position in the shared terminal",
+        "parameters": {},
+        "handler": shared_cursor
+    },
+    "shared_close": {
+        "description": "Close the shared terminal",
+        "parameters": {},
+        "handler": shared_close
+    },
+    "shared_status": {
+        "description": "Check if the shared terminal is running",
+        "parameters": {},
+        "handler": shared_status
     }
 }
 
