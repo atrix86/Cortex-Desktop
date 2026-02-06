@@ -1,0 +1,261 @@
+/* Cortex Window Manager - WM Core */
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <X11/Xlib.h>
+#include <X11/Xutil.h>
+#include <X11/Xatom.h>
+#include "wm.h"
+#include "window.h"
+#include "ui.h"
+
+static Display *display = NULL;
+static int screen;
+static Window root;
+static int screen_width, screen_height;
+static int running = 1;
+
+/* For drag operations */
+static int drag_start_x, drag_start_y;
+static int drag_window_x, drag_window_y;
+static ManagedWindow *drag_window = NULL;
+
+/* Error handler to detect if another WM is running */
+static int wm_detected = 0;
+static int on_wm_detected(Display *dpy, XErrorEvent *ev) {
+    (void)dpy;
+    (void)ev;
+    wm_detected = 1;
+    return 0;
+}
+
+/* Default error handler */
+static int on_x_error(Display *dpy, XErrorEvent *ev) {
+    (void)dpy;
+    /* Ignore BadWindow errors - windows can disappear */
+    if (ev->error_code == BadWindow) {
+        return 0;
+    }
+    printf("X Error: request=%d, error=%d\n", ev->request_code, ev->error_code);
+    return 0;
+}
+
+/* Initialize WM */
+int wm_init(void) {
+    display = XOpenDisplay(NULL);
+    if (!display) {
+        fprintf(stderr, "Cannot open display\n");
+        return -1;
+    }
+
+    screen = DefaultScreen(display);
+    root = RootWindow(display, screen);
+    screen_width = DisplayWidth(display, screen);
+    screen_height = DisplayHeight(display, screen);
+
+    printf("wm_init() - Display opened: %dx%d\n", screen_width, screen_height);
+    return 0;
+}
+
+/* Cleanup WM */
+void wm_cleanup(void) {
+    if (display) {
+        XCloseDisplay(display);
+        display = NULL;
+    }
+    printf("wm_cleanup() - Display closed\n");
+}
+
+/* Become the window manager */
+int wm_become_wm(void) {
+    /* Set temporary error handler to detect other WM */
+    wm_detected = 0;
+    XSetErrorHandler(on_wm_detected);
+
+    /* Try to select SubstructureRedirect on root - only one WM can do this */
+    XSelectInput(display, root,
+        SubstructureRedirectMask |  /* Intercept MapRequest, ConfigureRequest */
+        SubstructureNotifyMask |    /* Get MapNotify, UnmapNotify, DestroyNotify */
+        ButtonPressMask |           /* Get button presses on root */
+        ButtonReleaseMask |
+        PointerMotionMask |
+        ExposureMask
+    );
+    XSync(display, False);
+
+    if (wm_detected) {
+        fprintf(stderr, "Another window manager is already running!\n");
+        return -1;
+    }
+
+    /* Set the real error handler */
+    XSetErrorHandler(on_x_error);
+
+    printf("wm_become_wm() - Registered as window manager\n");
+    return 0;
+}
+
+/* Event handlers */
+static void handle_map_request(XMapRequestEvent *ev) {
+    printf("MapRequest for window %lu\n", ev->window);
+    window_manage(ev->window);
+}
+
+static void handle_unmap_notify(XUnmapEvent *ev) {
+    /* Only handle if it's a client window we manage */
+    ManagedWindow *win = window_find_by_client(ev->window);
+    if (win) {
+        printf("UnmapNotify for managed window %lu\n", ev->window);
+        window_unmanage(ev->window);
+    }
+}
+
+static void handle_destroy_notify(XDestroyWindowEvent *ev) {
+    ManagedWindow *win = window_find_by_client(ev->window);
+    if (win) {
+        printf("DestroyNotify for managed window %lu\n", ev->window);
+        window_unmanage(ev->window);
+    }
+}
+
+static void handle_button_press(XButtonEvent *ev) {
+    printf("ButtonPress at %d,%d (window: %lu)\n", ev->x_root, ev->y_root, ev->window);
+
+    /* Find window by frame, client, or position */
+    ManagedWindow *win = window_find_by_frame(ev->window);
+    if (!win) {
+        win = window_find_by_client(ev->window);
+    }
+    if (!win) {
+        win = window_at_position(ev->x_root, ev->y_root);
+    }
+
+    if (win) {
+        /* CRITICAL: Focus the window! */
+        window_focus(win);
+
+        /* Check if click is on close button */
+        if (ui_titlebar_close_button_hit(win, ev->x, ev->y)) {
+            printf("Close button clicked!\n");
+            window_close(win);
+            return;
+        }
+
+        /* Check if click is on titlebar (for dragging) */
+        if (ev->y < TITLEBAR_HEIGHT) {
+            drag_window = win;
+            drag_start_x = ev->x_root;
+            drag_start_y = ev->y_root;
+            drag_window_x = win->x;
+            drag_window_y = win->y;
+            printf("Starting drag on window\n");
+        }
+
+        /* Pass click through to client */
+        XAllowEvents(display, ReplayPointer, CurrentTime);
+    }
+}
+
+static void handle_button_release(XButtonEvent *ev) {
+    (void)ev;
+    if (drag_window) {
+        printf("Drag ended\n");
+        drag_window = NULL;
+    }
+}
+
+static void handle_motion_notify(XMotionEvent *ev) {
+    if (drag_window) {
+        int dx = ev->x_root - drag_start_x;
+        int dy = ev->y_root - drag_start_y;
+        int new_x = drag_window_x + dx;
+        int new_y = drag_window_y + dy;
+        window_move(drag_window, new_x, new_y);
+    }
+}
+
+static void handle_expose(XExposeEvent *ev) {
+    if (ev->count != 0) return; /* Only handle last expose */
+
+    /* Check if it's a frame window */
+    ManagedWindow *win = window_find_by_frame(ev->window);
+    if (win) {
+        ui_draw_titlebar(win);
+    }
+}
+
+static void handle_configure_request(XConfigureRequestEvent *ev) {
+    /* For now, just grant the request */
+    XWindowChanges changes;
+    changes.x = ev->x;
+    changes.y = ev->y;
+    changes.width = ev->width;
+    changes.height = ev->height;
+    changes.border_width = ev->border_width;
+    changes.sibling = ev->above;
+    changes.stack_mode = ev->detail;
+    XConfigureWindow(display, ev->window, ev->value_mask, &changes);
+}
+
+/* Main event loop */
+void wm_event_loop(void) {
+    XEvent ev;
+
+    printf("Entering event loop...\n");
+
+    while (running) {
+        XNextEvent(display, &ev);
+
+        switch (ev.type) {
+            case MapRequest:
+                handle_map_request(&ev.xmaprequest);
+                break;
+            case UnmapNotify:
+                handle_unmap_notify(&ev.xunmap);
+                break;
+            case DestroyNotify:
+                handle_destroy_notify(&ev.xdestroywindow);
+                break;
+            case ButtonPress:
+                handle_button_press(&ev.xbutton);
+                break;
+            case ButtonRelease:
+                handle_button_release(&ev.xbutton);
+                break;
+            case MotionNotify:
+                /* Compress motion events */
+                while (XCheckTypedEvent(display, MotionNotify, &ev));
+                handle_motion_notify(&ev.xmotion);
+                break;
+            case Expose:
+                handle_expose(&ev.xexpose);
+                break;
+            case ConfigureRequest:
+                handle_configure_request(&ev.xconfigurerequest);
+                break;
+            default:
+                break;
+        }
+    }
+}
+
+/* Get display */
+Display* wm_get_display(void) {
+    return display;
+}
+
+/* Get root window */
+Window wm_get_root(void) {
+    return root;
+}
+
+/* Get screen */
+int wm_get_screen(void) {
+    return screen;
+}
+
+/* Get screen dimensions */
+void wm_get_screen_size(int *width, int *height) {
+    if (width) *width = screen_width;
+    if (height) *height = screen_height;
+}
