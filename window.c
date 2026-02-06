@@ -114,12 +114,7 @@ void window_manage(Window client) {
     int frame_x = attr.x;
     int frame_y = attr.y;
     int frame_width = attr.width;
-    int frame_height = attr.height + TITLEBAR_HEIGHT;
-
-    /* Only add statusbar for normal windows (not dialogs) */
-    if (win_type == WIN_NORMAL) {
-        frame_height += WINDOW_STATUSBAR_HEIGHT;
-    }
+    int frame_height = attr.height + TITLEBAR_HEIGHT + WINDOW_STATUSBAR_HEIGHT;
 
     /* Ensure window is within work area */
     int work_x, work_y, work_w, work_h;
@@ -189,13 +184,9 @@ void window_manage(Window client) {
            win->title, client, frame);
     printf("  Position: %d,%d  Size: %dx%d\n", frame_x, frame_y, frame_width, frame_height);
 
-    /* Draw titlebar */
+    /* Draw titlebar and statusbar */
     ui_draw_titlebar(win);
-
-    /* Only draw statusbar for normal windows */
-    if (win->type == WIN_NORMAL) {
-        ui_draw_window_statusbar(win);
-    }
+    ui_draw_window_statusbar(win);
 
     /* CRITICAL - Focus the new window! */
     window_focus(win);

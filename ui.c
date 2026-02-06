@@ -327,9 +327,6 @@ int ui_titlebar_close_button_hit(ManagedWindow *win, int x, int y) {
 void ui_draw_window_statusbar(ManagedWindow *win) {
     if (!win || !display) return;
 
-    /* Dialogs don't have statusbar */
-    if (win->type == WIN_DIALOG) return;
-
     Visual *visual = DefaultVisual(display, visual_screen);
 
     /* Statusbar is at bottom of frame */
@@ -346,20 +343,22 @@ void ui_draw_window_statusbar(ManagedWindow *win) {
     cairo_rectangle(cr, 0, statusbar_y, win->width, WINDOW_STATUSBAR_HEIGHT);
     cairo_fill(cr);
 
-    /* Resize grip in bottom-right corner */
-    int grip_x = win->width - RESIZE_GRIP_SIZE;
-    int grip_y = statusbar_y;
+    /* Resize grip only for normal windows (not dialogs) */
+    if (win->type != WIN_DIALOG) {
+        int grip_x = win->width - RESIZE_GRIP_SIZE;
+        int grip_y = statusbar_y;
 
-    /* Draw grip lines (diagonal pattern) */
-    cairo_set_source_rgb(cr, 0.5, 0.5, 0.5);
-    cairo_set_line_width(cr, 1);
+        /* Draw grip lines (diagonal pattern) */
+        cairo_set_source_rgb(cr, 0.5, 0.5, 0.5);
+        cairo_set_line_width(cr, 1);
 
-    /* Three diagonal lines */
-    for (int i = 0; i < 3; i++) {
-        int offset = 5 + i * 5;
-        cairo_move_to(cr, grip_x + RESIZE_GRIP_SIZE - offset, grip_y + WINDOW_STATUSBAR_HEIGHT);
-        cairo_line_to(cr, grip_x + RESIZE_GRIP_SIZE, grip_y + WINDOW_STATUSBAR_HEIGHT - offset);
-        cairo_stroke(cr);
+        /* Three diagonal lines */
+        for (int i = 0; i < 3; i++) {
+            int offset = 5 + i * 5;
+            cairo_move_to(cr, grip_x + RESIZE_GRIP_SIZE - offset, grip_y + WINDOW_STATUSBAR_HEIGHT);
+            cairo_line_to(cr, grip_x + RESIZE_GRIP_SIZE, grip_y + WINDOW_STATUSBAR_HEIGHT - offset);
+            cairo_stroke(cr);
+        }
     }
 
     /* Cleanup */
