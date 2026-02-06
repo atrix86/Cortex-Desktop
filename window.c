@@ -335,12 +335,13 @@ ManagedWindow* window_get_focused(void) {
     return focused_window;
 }
 
-/* Get all windows */
-ManagedWindow** window_get_all(int *count) {
-    static ManagedWindow* ptrs[MAX_WINDOWS];
-    for (int i = 0; i < window_count; i++) {
-        ptrs[i] = &windows[i];
-    }
-    if (count) *count = window_count;
-    return ptrs;
+/* Get window count (for IPC) */
+int window_get_count(void) {
+    return window_count;
+}
+
+/* Get window by index (for IPC) */
+ManagedWindow* window_get(int index) {
+    if (index < 0 || index >= window_count) return NULL;
+    return &windows[index];
 }

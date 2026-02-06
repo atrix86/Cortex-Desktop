@@ -17,6 +17,20 @@ static Window root;
 static int screen_width, screen_height;
 static int running = 1;
 
+/* IPC Atoms */
+static Atom atom_cortex_cmd;      /* _CORTEX_CMD - command message */
+static Atom atom_cortex_response; /* _CORTEX_RESPONSE - response property */
+
+/* IPC Commands (sent in data.l[0]) */
+#define CORTEX_CMD_EXIT         1
+#define CORTEX_CMD_LIST_WINDOWS 2
+#define CORTEX_CMD_FOCUS_WINDOW 3
+#define CORTEX_CMD_CLOSE_WINDOW 4
+#define CORTEX_CMD_SPAWN        5
+#define CORTEX_CMD_GET_FOCUSED  6
+#define CORTEX_CMD_MOVE_WINDOW  7
+#define CORTEX_CMD_RESIZE_WINDOW 8
+
 /* For drag operations */
 static int drag_start_x, drag_start_y;
 static int drag_window_x, drag_window_y;
@@ -61,7 +75,12 @@ int wm_init(void) {
     screen_width = DisplayWidth(display, screen);
     screen_height = DisplayHeight(display, screen);
 
+    /* Initialize IPC atoms */
+    atom_cortex_cmd = XInternAtom(display, "_CORTEX_CMD", False);
+    atom_cortex_response = XInternAtom(display, "_CORTEX_RESPONSE", False);
+
     printf("wm_init() - Display opened: %dx%d\n", screen_width, screen_height);
+    printf("wm_init() - IPC atoms initialized\n");
     return 0;
 }
 
@@ -101,6 +120,126 @@ int wm_become_wm(void) {
 
     printf("wm_become_wm() - Registered as window manager\n");
     return 0;
+}
+
+/* IPC: Set response property on root window */
+static void ipc_set_response(const char *response) {
+    XChangeProperty(display, root, atom_cortex_response,
+                    XA_STRING, 8, PropModeReplace,
+                    (unsigned char *)response, strlen(response));
+    XFlush(display);
+    printf("IPC Response: %s\n", response);
+}
+
+/* IPC: Handle incoming command */
+static void handle_client_message(XClientMessageEvent *ev) {
+    if (ev->message_type != atom_cortex_cmd) {
+        return;  /* Not our command */
+    }
+
+    int cmd = ev->data.l[0];
+    long arg1 = ev->data.l[1];
+    long arg2 = ev->data.l[2];
+    long arg3 = ev->data.l[3];
+    char response[1024];
+
+    printf("IPC Command received: %d (args: %ld, %ld, %ld)\n", cmd, arg1, arg2, arg3);
+
+    switch (cmd) {
+        case CORTEX_CMD_EXIT:
+            ipc_set_response("OK:exit");
+            running = 0;
+            break;
+
+        case CORTEX_CMD_LIST_WINDOWS: {
+            /* Build JSON-like list of windows */
+            char *p = response;
+            p += sprintf(p, "[");
+            int count = window_get_count();
+            for (int i = 0; i < count; i++) {
+                ManagedWindow *win = window_get(i);
+                if (win) {
+                    if (i > 0) p += sprintf(p, ",");
+                    p += sprintf(p, "{\"id\":%lu,\"title\":\"%s\",\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d,\"focused\":%d}",
+                                 win->client_window, win->title,
+                                 win->x, win->y, win->width, win->height,
+                                 win->focused);
+                }
+            }
+            sprintf(p, "]");
+            ipc_set_response(response);
+            break;
+        }
+
+        case CORTEX_CMD_FOCUS_WINDOW: {
+            ManagedWindow *win = window_find_by_client((Window)arg1);
+            if (win) {
+                window_focus(win);
+                ipc_set_response("OK:focused");
+            } else {
+                ipc_set_response("ERR:window not found");
+            }
+            break;
+        }
+
+        case CORTEX_CMD_CLOSE_WINDOW: {
+            ManagedWindow *win = window_find_by_client((Window)arg1);
+            if (win) {
+                window_close(win);
+                ipc_set_response("OK:closed");
+            } else {
+                ipc_set_response("ERR:window not found");
+            }
+            break;
+        }
+
+        case CORTEX_CMD_SPAWN: {
+            /* arg1 = pointer to command string stored in property */
+            /* For simplicity, spawn is handled via separate tool */
+            ipc_set_response("ERR:use cexe for spawn");
+            break;
+        }
+
+        case CORTEX_CMD_GET_FOCUSED: {
+            ManagedWindow *win = window_get_focused();
+            if (win) {
+                sprintf(response, "{\"id\":%lu,\"title\":\"%s\",\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d}",
+                        win->client_window, win->title,
+                        win->x, win->y, win->width, win->height);
+                ipc_set_response(response);
+            } else {
+                ipc_set_response("null");
+            }
+            break;
+        }
+
+        case CORTEX_CMD_MOVE_WINDOW: {
+            ManagedWindow *win = window_find_by_client((Window)arg1);
+            if (win) {
+                window_move(win, (int)arg2, (int)arg3);
+                ipc_set_response("OK:moved");
+            } else {
+                ipc_set_response("ERR:window not found");
+            }
+            break;
+        }
+
+        case CORTEX_CMD_RESIZE_WINDOW: {
+            ManagedWindow *win = window_find_by_client((Window)arg1);
+            if (win) {
+                window_resize(win, (int)arg2, (int)arg3);
+                ipc_set_response("OK:resized");
+            } else {
+                ipc_set_response("ERR:window not found");
+            }
+            break;
+        }
+
+        default:
+            sprintf(response, "ERR:unknown command %d", cmd);
+            ipc_set_response(response);
+            break;
+    }
 }
 
 /* Event handlers */
@@ -317,6 +456,9 @@ void wm_event_loop(void) {
                 break;
             case ConfigureRequest:
                 handle_configure_request(&ev.xconfigurerequest);
+                break;
+            case ClientMessage:
+                handle_client_message(&ev.xclient);
                 break;
             default:
                 break;

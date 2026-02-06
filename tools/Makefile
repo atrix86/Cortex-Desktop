@@ -2,15 +2,20 @@
 
 CC = gcc
 CFLAGS = -Wall -Wextra -O2 -g
-LIBS = -lX11 -lcairo
+LIBS_CAIRO = -lX11 -lcairo
+LIBS_X11 = -lX11
 
-TOOLS = cexe
+TOOLS = cexe ccmd
 
 all: $(TOOLS)
 
 cexe: cexe.c
-	$(CC) $(CFLAGS) $< $(LIBS) -o $@
+	$(CC) $(CFLAGS) $< $(LIBS_CAIRO) -o $@
 	@echo "Built: cexe"
+
+ccmd: ccmd.c
+	$(CC) $(CFLAGS) $< $(LIBS_X11) -o $@
+	@echo "Built: ccmd"
 
 clean:
 	rm -f $(TOOLS)

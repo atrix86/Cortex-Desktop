@@ -48,7 +48,8 @@ void window_unmanage(Window client);
 /* Get focused window */
 ManagedWindow* window_get_focused(void);
 
-/* Get all windows */
-ManagedWindow** window_get_all(int *count);
+/* Get window count and access by index (for IPC) */
+int window_get_count(void);
+ManagedWindow* window_get(int index);
 
 #endif /* WINDOW_H */
