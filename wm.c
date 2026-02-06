@@ -199,6 +199,15 @@ static void handle_button_release(XButtonEvent *ev) {
     }
 }
 
+/* Spawn a program */
+static void spawn(const char *cmd) {
+    if (fork() == 0) {
+        setsid();
+        execlp("/bin/sh", "sh", "-c", cmd, NULL);
+        exit(1);
+    }
+}
+
 /* Handle toolbar button actions */
 static void handle_toolbar_action(const char *action) {
     printf("Toolbar action: %s\n", action);
@@ -206,8 +215,8 @@ static void handle_toolbar_action(const char *action) {
     if (strcmp(action, "mcp") == 0) {
         printf("MCP button clicked - not implemented yet\n");
     } else if (strcmp(action, "exe") == 0) {
-        printf("EXE button - showing execute dialog\n");
-        ui_show_exe_dialog();
+        printf("EXE button - launching cexe\n");
+        spawn("/opt/cortex-c/tools/cexe");
     } else if (strcmp(action, "info") == 0) {
         printf("INFO button clicked - not implemented yet\n");
     } else if (strcmp(action, "exit") == 0) {
@@ -218,10 +227,8 @@ static void handle_toolbar_action(const char *action) {
 
 /* Handle key press */
 static void handle_key_press(XKeyEvent *ev) {
-    /* Check if exe dialog is open */
-    if (ui_exe_dialog_visible()) {
-        ui_exe_dialog_handle_key(ev);
-    }
+    (void)ev;
+    /* Reserved for future keyboard shortcuts */
 }
 
 static void handle_motion_notify(XMotionEvent *ev) {
@@ -250,12 +257,6 @@ static void handle_motion_notify(XMotionEvent *ev) {
 
 static void handle_expose(XExposeEvent *ev) {
     if (ev->count != 0) return; /* Only handle last expose */
-
-    /* Check if it's the exe dialog */
-    if (ui_exe_dialog_visible() && ev->window == ui_exe_dialog_window()) {
-        ui_exe_dialog_draw();
-        return;
-    }
 
     /* Check if it's a frame window */
     ManagedWindow *win = window_find_by_frame(ev->window);

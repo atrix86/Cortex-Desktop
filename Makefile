@@ -13,7 +13,11 @@ OBJECTS = $(SOURCES:.c=.o)
 TARGET = cortex-wm
 
 # Default target
-all: $(TARGET)
+all: $(TARGET) tools
+
+# Build tools
+tools:
+	$(MAKE) -C tools
 
 # Link
 $(TARGET): $(OBJECTS)
@@ -27,6 +31,7 @@ $(TARGET): $(OBJECTS)
 # Clean
 clean:
 	rm -f $(OBJECTS) $(TARGET)
+	$(MAKE) -C tools clean
 	@echo "Clean complete"
 
 # Install (optional)
