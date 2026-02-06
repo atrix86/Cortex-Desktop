@@ -437,13 +437,18 @@ const char* ui_toolbar_handle_click(int mouse_x, int mouse_y) {
 #define DIALOG_HEIGHT 120
 #define INPUT_MAX 256
 
+#define EXE_DEFAULT_CMD "/usr/bin/xterm"
+
 static Window exe_dialog_window = 0;
 static int exe_dialog_active = 0;
-static char exe_input[INPUT_MAX] = "/usr/bin/xterm";
-static int exe_cursor = 15;  /* strlen("/usr/bin/xterm") */
+static char exe_input[INPUT_MAX] = EXE_DEFAULT_CMD;
+static int exe_cursor = 0;  /* Will be set in ui_show_exe_dialog */
 
 void ui_show_exe_dialog(void) {
     if (exe_dialog_active) return;
+
+    /* Set cursor to end of input */
+    exe_cursor = strlen(exe_input);
 
     Window root = wm_get_root();
 
