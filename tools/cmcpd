@@ -1,0 +1,325 @@
+#!/usr/bin/env python3
+"""
+cmcpd - Cortex MCP Daemon
+HTTP-based MCP server for remote control of Cortex WM
+
+Usage:
+  cmcpd [--port PORT] [--host HOST]
+
+Default: http://0.0.0.0:8080
+"""
+
+import argparse
+import json
+import os
+import signal
+import subprocess
+import sys
+from http.server import HTTPServer, BaseHTTPRequestHandler
+from typing import Any
+
+# Path to ccmd tool
+CCMD_PATH = "/opt/cortex-c/tools/ccmd"
+PID_FILE = "/tmp/cmcpd.pid"
+
+# ============================================================
+# IPC Bridge
+# ============================================================
+
+def run_ccmd(*args: str) -> dict[str, Any]:
+    """Run ccmd command and return parsed result."""
+    try:
+        result = subprocess.run(
+            [CCMD_PATH, *args],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            env={**os.environ, "DISPLAY": os.environ.get("DISPLAY", ":0")}
+        )
+        output = result.stdout.strip()
+
+        if output.startswith('[') or output.startswith('{'):
+            return {"success": True, "data": json.loads(output)}
+        elif output.startswith("OK:"):
+            return {"success": True, "message": output[3:]}
+        elif output.startswith("ERR:"):
+            return {"success": False, "error": output[4:]}
+        elif output == "null":
+            return {"success": True, "data": None}
+        else:
+            return {"success": True, "raw": output}
+
+    except subprocess.TimeoutExpired:
+        return {"success": False, "error": "Command timed out"}
+    except json.JSONDecodeError as e:
+        return {"success": False, "error": f"JSON parse error: {e}"}
+    except Exception as e:
+        return {"success": False, "error": str(e)}
+
+
+# ============================================================
+# MCP Tool Handlers
+# ============================================================
+
+def list_windows() -> dict:
+    return run_ccmd("list")
+
+def get_focused() -> dict:
+    return run_ccmd("focused")
+
+def focus_window(window_id: int) -> dict:
+    return run_ccmd("focus", str(window_id))
+
+def close_window(window_id: int) -> dict:
+    return run_ccmd("close", str(window_id))
+
+def move_window(window_id: int, x: int, y: int) -> dict:
+    return run_ccmd("move", str(window_id), str(x), str(y))
+
+def resize_window(window_id: int, width: int, height: int) -> dict:
+    return run_ccmd("resize", str(window_id), str(width), str(height))
+
+def exit_wm() -> dict:
+    return run_ccmd("exit")
+
+
+TOOLS = {
+    "list_windows": {
+        "description": "List all managed windows with their properties",
+        "parameters": {},
+        "handler": list_windows
+    },
+    "get_focused": {
+        "description": "Get the currently focused window",
+        "parameters": {},
+        "handler": get_focused
+    },
+    "focus_window": {
+        "description": "Focus a specific window by its ID",
+        "parameters": {
+            "window_id": {"type": "integer", "description": "X11 window ID"}
+        },
+        "handler": focus_window
+    },
+    "close_window": {
+        "description": "Close a specific window by its ID",
+        "parameters": {
+            "window_id": {"type": "integer", "description": "X11 window ID"}
+        },
+        "handler": close_window
+    },
+    "move_window": {
+        "description": "Move a window to a specific position",
+        "parameters": {
+            "window_id": {"type": "integer", "description": "X11 window ID"},
+            "x": {"type": "integer", "description": "New X position"},
+            "y": {"type": "integer", "description": "New Y position"}
+        },
+        "handler": move_window
+    },
+    "resize_window": {
+        "description": "Resize a window to specific dimensions",
+        "parameters": {
+            "window_id": {"type": "integer", "description": "X11 window ID"},
+            "width": {"type": "integer", "description": "New width"},
+            "height": {"type": "integer", "description": "New height"}
+        },
+        "handler": resize_window
+    },
+    "exit_wm": {
+        "description": "Shutdown the Cortex Window Manager",
+        "parameters": {},
+        "handler": exit_wm
+    }
+}
+
+
+# ============================================================
+# MCP Protocol Handler
+# ============================================================
+
+def handle_mcp_request(request: dict) -> dict:
+    """Handle MCP JSON-RPC request."""
+    method = request.get("method", "")
+    params = request.get("params", {})
+    req_id = request.get("id")
+
+    if method == "initialize":
+        return {
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "result": {
+                "protocolVersion": "2024-11-05",
+                "serverInfo": {"name": "cortex-wm", "version": "1.0.0"},
+                "capabilities": {"tools": {}}
+            }
+        }
+
+    elif method == "tools/list":
+        tools_list = []
+        for name, info in TOOLS.items():
+            tools_list.append({
+                "name": name,
+                "description": info["description"],
+                "inputSchema": {
+                    "type": "object",
+                    "properties": info["parameters"],
+                    "required": list(info["parameters"].keys())
+                }
+            })
+        return {"jsonrpc": "2.0", "id": req_id, "result": {"tools": tools_list}}
+
+    elif method == "tools/call":
+        tool_name = params.get("name")
+        tool_args = params.get("arguments", {})
+
+        if tool_name not in TOOLS:
+            return {
+                "jsonrpc": "2.0", "id": req_id,
+                "error": {"code": -32601, "message": f"Unknown tool: {tool_name}"}
+            }
+
+        handler = TOOLS[tool_name]["handler"]
+        result = handler(**tool_args)
+
+        return {
+            "jsonrpc": "2.0", "id": req_id,
+            "result": {"content": [{"type": "text", "text": json.dumps(result, indent=2)}]}
+        }
+
+    elif method == "notifications/initialized":
+        return None
+
+    else:
+        return {
+            "jsonrpc": "2.0", "id": req_id,
+            "error": {"code": -32601, "message": f"Unknown method: {method}"}
+        }
+
+
+# ============================================================
+# HTTP Server
+# ============================================================
+
+class MCPHandler(BaseHTTPRequestHandler):
+    """HTTP handler for MCP requests."""
+
+    def log_message(self, format, *args):
+        print(f"[HTTP] {args[0]}")
+
+    def send_json(self, data: dict, status: int = 200):
+        body = json.dumps(data).encode('utf-8')
+        self.send_response(status)
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Content-Length', len(body))
+        self.send_header('Access-Control-Allow-Origin', '*')
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_OPTIONS(self):
+        """Handle CORS preflight."""
+        self.send_response(200)
+        self.send_header('Access-Control-Allow-Origin', '*')
+        self.send_header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
+        self.send_header('Access-Control-Allow-Headers', 'Content-Type')
+        self.end_headers()
+
+    def do_GET(self):
+        """Handle GET requests."""
+        if self.path == '/health':
+            self.send_json({"status": "ok", "server": "cmcpd"})
+        elif self.path == '/tools':
+            tools_list = [{"name": n, "description": i["description"]} for n, i in TOOLS.items()]
+            self.send_json({"tools": tools_list})
+        elif self.path == '/windows':
+            self.send_json(list_windows())
+        elif self.path == '/focused':
+            self.send_json(get_focused())
+        else:
+            self.send_json({"error": "Not found"}, 404)
+
+    def do_POST(self):
+        """Handle POST requests (MCP protocol)."""
+        content_length = int(self.headers.get('Content-Length', 0))
+        body = self.rfile.read(content_length).decode('utf-8')
+
+        try:
+            request = json.loads(body)
+        except json.JSONDecodeError:
+            self.send_json({"error": "Invalid JSON"}, 400)
+            return
+
+        # Handle MCP JSON-RPC
+        if self.path == '/mcp' or self.path == '/':
+            response = handle_mcp_request(request)
+            if response:
+                self.send_json(response)
+            else:
+                self.send_response(204)
+                self.end_headers()
+
+        # Simple REST API for direct tool calls
+        elif self.path.startswith('/call/'):
+            tool_name = self.path[6:]
+            if tool_name in TOOLS:
+                args = request if isinstance(request, dict) else {}
+                result = TOOLS[tool_name]["handler"](**args)
+                self.send_json(result)
+            else:
+                self.send_json({"error": f"Unknown tool: {tool_name}"}, 404)
+        else:
+            self.send_json({"error": "Not found"}, 404)
+
+
+# ============================================================
+# Daemon Management
+# ============================================================
+
+def write_pid():
+    with open(PID_FILE, 'w') as f:
+        f.write(str(os.getpid()))
+
+def remove_pid():
+    if os.path.exists(PID_FILE):
+        os.remove(PID_FILE)
+
+def signal_handler(sig, frame):
+    print("\nShutting down...")
+    remove_pid()
+    sys.exit(0)
+
+
+def main():
+    parser = argparse.ArgumentParser(description='Cortex MCP Daemon')
+    parser.add_argument('--port', type=int, default=8080, help='Port to listen on')
+    parser.add_argument('--host', default='0.0.0.0', help='Host to bind to')
+    args = parser.parse_args()
+
+    # Setup signal handlers
+    signal.signal(signal.SIGINT, signal_handler)
+    signal.signal(signal.SIGTERM, signal_handler)
+
+    # Write PID file
+    write_pid()
+
+    # Start server
+    server = HTTPServer((args.host, args.port), MCPHandler)
+    print(f"Cortex MCP Daemon started on http://{args.host}:{args.port}")
+    print(f"PID: {os.getpid()}")
+    print(f"Endpoints:")
+    print(f"  GET  /health     - Health check")
+    print(f"  GET  /tools      - List tools")
+    print(f"  GET  /windows    - List windows")
+    print(f"  GET  /focused    - Get focused window")
+    print(f"  POST /mcp        - MCP JSON-RPC")
+    print(f"  POST /call/<tool> - Direct tool call")
+    print()
+
+    try:
+        server.serve_forever()
+    finally:
+        remove_pid()
+
+
+if __name__ == "__main__":
+    main()
