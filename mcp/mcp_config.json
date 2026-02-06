@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "cortex-wm": {
+      "command": "python3",
+      "args": ["/opt/cortex-c/mcp/cortex_mcp.py"],
+      "env": {
+        "DISPLAY": ":1"
+      }
+    }
+  }
+}
