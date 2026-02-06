@@ -2,6 +2,8 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
 #include <X11/Xatom.h>
@@ -19,6 +21,12 @@ static int running = 1;
 static int drag_start_x, drag_start_y;
 static int drag_window_x, drag_window_y;
 static ManagedWindow *drag_window = NULL;
+
+/* For resize operations */
+static int resize_active = 0;
+static int resize_start_x, resize_start_y;
+static int resize_original_width, resize_original_height;
+static ManagedWindow *resize_window = NULL;
 
 /* Error handler to detect if another WM is running */
 static int wm_detected = 0;
@@ -96,6 +104,8 @@ int wm_become_wm(void) {
 }
 
 /* Event handlers */
+static void handle_toolbar_action(const char *action);
+
 static void handle_map_request(XMapRequestEvent *ev) {
     printf("MapRequest for window %lu\n", ev->window);
     window_manage(ev->window);
@@ -121,6 +131,13 @@ static void handle_destroy_notify(XDestroyWindowEvent *ev) {
 static void handle_button_press(XButtonEvent *ev) {
     printf("ButtonPress at %d,%d (window: %lu)\n", ev->x_root, ev->y_root, ev->window);
 
+    /* Check toolbar click */
+    const char *toolbar_action = ui_toolbar_handle_click(ev->x_root, ev->y_root);
+    if (toolbar_action) {
+        handle_toolbar_action(toolbar_action);
+        return;
+    }
+
     /* Find window by frame, client, or position */
     ManagedWindow *win = window_find_by_frame(ev->window);
     if (!win) {
@@ -141,6 +158,18 @@ static void handle_button_press(XButtonEvent *ev) {
             return;
         }
 
+        /* Check if click is on resize grip (bottom-right) */
+        if (ui_resize_grip_hit(win, ev->x, ev->y)) {
+            resize_active = 1;
+            resize_window = win;
+            resize_start_x = ev->x_root;
+            resize_start_y = ev->y_root;
+            resize_original_width = win->width;
+            resize_original_height = win->height;
+            printf("Starting resize on window\n");
+            return;
+        }
+
         /* Check if click is on titlebar (for dragging) */
         if (ev->y < TITLEBAR_HEIGHT) {
             drag_window = win;
@@ -158,13 +187,54 @@ static void handle_button_press(XButtonEvent *ev) {
 
 static void handle_button_release(XButtonEvent *ev) {
     (void)ev;
+    if (resize_active) {
+        printf("Resize ended\n");
+        resize_active = 0;
+        resize_window = NULL;
+        return;
+    }
     if (drag_window) {
         printf("Drag ended\n");
         drag_window = NULL;
     }
 }
 
+/* Handle toolbar button actions */
+static void handle_toolbar_action(const char *action) {
+    printf("Toolbar action: %s\n", action);
+
+    if (strcmp(action, "mcp") == 0) {
+        printf("MCP button clicked - not implemented yet\n");
+    } else if (strcmp(action, "exe") == 0) {
+        printf("EXE button - spawning terminal...\n");
+        if (fork() == 0) {
+            setsid();
+            execlp("xterm", "xterm", "-title", "Terminal", NULL);
+            exit(1);
+        }
+    } else if (strcmp(action, "info") == 0) {
+        printf("INFO button clicked - not implemented yet\n");
+    } else if (strcmp(action, "exit") == 0) {
+        printf("EXIT button clicked - shutting down\n");
+        running = 0;  /* Clean shutdown via event loop */
+    }
+}
+
 static void handle_motion_notify(XMotionEvent *ev) {
+    /* Update toolbar hover */
+    ui_toolbar_update_hover(ev->x_root, ev->y_root);
+
+    /* Handle resize */
+    if (resize_active && resize_window) {
+        int dx = ev->x_root - resize_start_x;
+        int dy = ev->y_root - resize_start_y;
+        int new_width = resize_original_width + dx;
+        int new_height = resize_original_height + dy;
+        window_resize(resize_window, new_width, new_height);
+        return;
+    }
+
+    /* Handle drag */
     if (drag_window) {
         int dx = ev->x_root - drag_start_x;
         int dy = ev->y_root - drag_start_y;
@@ -181,6 +251,7 @@ static void handle_expose(XExposeEvent *ev) {
     ManagedWindow *win = window_find_by_frame(ev->window);
     if (win) {
         ui_draw_titlebar(win);
+        ui_draw_window_statusbar(win);
     }
 }
 

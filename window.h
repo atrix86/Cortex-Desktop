@@ -36,6 +36,9 @@ ManagedWindow* window_find_by_frame(Window frame);
 /* Move window */
 void window_move(ManagedWindow *win, int x, int y);
 
+/* Resize window (bottom-right) */
+void window_resize(ManagedWindow *win, int new_width, int new_height);
+
 /* Close window */
 void window_close(ManagedWindow *win);
 

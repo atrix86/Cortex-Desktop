@@ -70,7 +70,7 @@ void window_manage(Window client) {
     int frame_x = attr.x;
     int frame_y = attr.y;
     int frame_width = attr.width;
-    int frame_height = attr.height + TITLEBAR_HEIGHT;
+    int frame_height = attr.height + TITLEBAR_HEIGHT + WINDOW_STATUSBAR_HEIGHT;
 
     /* Ensure window is within work area */
     int work_x, work_y, work_w, work_h;
@@ -138,8 +138,9 @@ void window_manage(Window client) {
            win->title, client, frame);
     printf("  Position: %d,%d  Size: %dx%d\n", frame_x, frame_y, frame_width, frame_height);
 
-    /* Draw titlebar */
+    /* Draw titlebar and statusbar */
     ui_draw_titlebar(win);
+    ui_draw_window_statusbar(win);
 
     /* CRITICAL - Focus the new window! */
     window_focus(win);
@@ -222,6 +223,33 @@ void window_move(ManagedWindow *win, int x, int y) {
     win->x = x;
     win->y = y;
     XMoveWindow(display, win->frame_window, x, y);
+}
+
+/* Resize window (bottom-right) */
+void window_resize(ManagedWindow *win, int new_width, int new_height) {
+    if (!win) return;
+
+    /* Minimum size constraints */
+    if (new_width < 200) new_width = 200;
+    if (new_height < 100 + TITLEBAR_HEIGHT + WINDOW_STATUSBAR_HEIGHT) {
+        new_height = 100 + TITLEBAR_HEIGHT + WINDOW_STATUSBAR_HEIGHT;
+    }
+
+    win->width = new_width;
+    win->height = new_height;
+
+    /* Resize frame */
+    XResizeWindow(display, win->frame_window, new_width, new_height);
+
+    /* Resize client (without titlebar and statusbar) */
+    int client_height = new_height - TITLEBAR_HEIGHT - WINDOW_STATUSBAR_HEIGHT;
+    XResizeWindow(display, win->client_window, new_width, client_height);
+
+    /* Redraw decorations */
+    ui_draw_titlebar(win);
+    ui_draw_window_statusbar(win);
+
+    XFlush(display);
 }
 
 /* Close window */
