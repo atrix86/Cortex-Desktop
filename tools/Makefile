@@ -5,7 +5,7 @@ CFLAGS = -Wall -Wextra -O2 -g
 LIBS_CAIRO = -lX11 -lcairo
 LIBS_X11 = -lX11
 
-TOOLS = cexe ccmd cmcp
+TOOLS = cexe ccmd cmcp cbashd cbash
 
 all: $(TOOLS)
 	@chmod +x cmcpd
@@ -21,6 +21,14 @@ ccmd: ccmd.c
 cmcp: cmcp.c
 	$(CC) $(CFLAGS) $< $(LIBS_CAIRO) -o $@
 	@echo "Built: cmcp"
+
+cbashd: cbashd.c
+	$(CC) $(CFLAGS) $< $(LIBS_CAIRO) -o $@
+	@echo "Built: cbashd"
+
+cbash: cbash.c
+	$(CC) $(CFLAGS) $< $(LIBS_X11) -o $@
+	@echo "Built: cbash"
 
 clean:
 	rm -f $(TOOLS)

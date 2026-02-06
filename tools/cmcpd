@@ -20,8 +20,9 @@ import sys
 from http.server import HTTPServer, BaseHTTPRequestHandler
 from typing import Any
 
-# Path to ccmd tool
+# Path to tools
 CCMD_PATH = "/opt/cortex-c/tools/ccmd"
+CBASH_PATH = "/opt/cortex-c/tools/cbash"
 SERVERS_DIR = "/tmp/cmcpd-servers"
 
 # Server instance info (set in main)
@@ -92,6 +93,26 @@ def spawn(command: str) -> dict:
     return run_ccmd("spawn", command)
 
 
+def run_bash(command: str) -> dict:
+    """Run bash command via cbash (persistent terminal per server ID)."""
+    try:
+        result = subprocess.run(
+            [CBASH_PATH, f"--id={SERVER_ID}", "-c", command],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            env={**os.environ, "DISPLAY": os.environ.get("DISPLAY", ":0")}
+        )
+        output = result.stdout
+        if result.returncode != 0 and result.stderr:
+            output += result.stderr
+        return {"success": True, "output": output, "exit_code": result.returncode}
+    except subprocess.TimeoutExpired:
+        return {"success": False, "error": "Command timed out (60s)"}
+    except Exception as e:
+        return {"success": False, "error": str(e)}
+
+
 TOOLS = {
     "list_windows": {
         "description": "List all managed windows with their properties",
@@ -146,6 +167,13 @@ TOOLS = {
             "command": {"type": "string", "description": "Command to execute"}
         },
         "handler": spawn
+    },
+    "bash": {
+        "description": "Execute a bash command in a persistent terminal window (visible to user)",
+        "parameters": {
+            "command": {"type": "string", "description": "Bash command to execute"}
+        },
+        "handler": run_bash
     }
 }
 
