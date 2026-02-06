@@ -7,6 +7,14 @@
 
 #define MAX_TITLE_LEN 256
 
+/* Window types */
+typedef enum {
+    WIN_NORMAL,     /* Standard program window - has resize grip */
+    WIN_DIALOG,     /* Dialog window - no resize, can be IPC controlled */
+    WIN_TOOL,       /* Tool window - always on top (future) */
+    WIN_SPLASH      /* Splash screen - no decorations (future) */
+} WindowType;
+
 /* Managed window structure */
 typedef struct {
     Window client_window;   /* The actual application window */
@@ -15,6 +23,7 @@ typedef struct {
     int width, height;     /* Size */
     char title[MAX_TITLE_LEN]; /* Window title */
     int focused;           /* Is this window focused? */
+    WindowType type;       /* Window type for different behavior */
 } ManagedWindow;
 
 /* Initialize window manager */

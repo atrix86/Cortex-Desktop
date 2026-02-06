@@ -17,13 +17,54 @@ static ManagedWindow windows[MAX_WINDOWS];
 static int window_count = 0;
 static ManagedWindow *focused_window = NULL;
 
+/* Atom for custom window type property */
+static Atom atom_cortex_window_type = 0;
+
 /* Initialize window manager */
 void window_init(Display *dpy) {
     display = dpy;
     window_count = 0;
     focused_window = NULL;
     memset(windows, 0, sizeof(windows));
+
+    /* Initialize atom for window type detection */
+    atom_cortex_window_type = XInternAtom(display, "_CORTEX_WINDOW_TYPE", False);
+
     printf("window_init() - Window management initialized\n");
+}
+
+/* Detect window type from X11 properties */
+static WindowType detect_window_type(Window client) {
+    Atom actual_type;
+    int actual_format;
+    unsigned long nitems, bytes_after;
+    unsigned char *data = NULL;
+
+    /* First check our custom _CORTEX_WINDOW_TYPE property */
+    int result = XGetWindowProperty(display, client, atom_cortex_window_type,
+                                    0, 1, False, XA_CARDINAL,
+                                    &actual_type, &actual_format,
+                                    &nitems, &bytes_after, &data);
+
+    if (result == Success && data && nitems > 0) {
+        WindowType type = (WindowType)(*(long*)data);
+        XFree(data);
+        printf("  Window has _CORTEX_WINDOW_TYPE = %d\n", type);
+        return type;
+    }
+    if (data) XFree(data);
+
+    /* Check WM_TRANSIENT_FOR - dialogs are transient */
+    Window transient_for = None;
+    if (XGetTransientForHint(display, client, &transient_for)) {
+        if (transient_for != None) {
+            printf("  Window is transient (dialog)\n");
+            return WIN_DIALOG;
+        }
+    }
+
+    /* Default to normal window */
+    return WIN_NORMAL;
 }
 
 /* Get window title via WM_NAME or _NET_WM_NAME */
@@ -66,11 +107,19 @@ void window_manage(Window client) {
         return;
     }
 
+    /* Detect window type */
+    WindowType win_type = detect_window_type(client);
+
     /* Calculate frame position and size */
     int frame_x = attr.x;
     int frame_y = attr.y;
     int frame_width = attr.width;
-    int frame_height = attr.height + TITLEBAR_HEIGHT + WINDOW_STATUSBAR_HEIGHT;
+    int frame_height = attr.height + TITLEBAR_HEIGHT;
+
+    /* Only add statusbar for normal windows (not dialogs) */
+    if (win_type == WIN_NORMAL) {
+        frame_height += WINDOW_STATUSBAR_HEIGHT;
+    }
 
     /* Ensure window is within work area */
     int work_x, work_y, work_w, work_h;
@@ -130,17 +179,23 @@ void window_manage(Window client) {
     win->width = frame_width;
     win->height = frame_height;
     win->focused = 0;
+    win->type = win_type;
 
     /* Get window title */
     get_window_title(client, win->title, MAX_TITLE_LEN);
 
-    printf("window_manage() - Managed window '%s' (client: %lu, frame: %lu)\n",
+    printf("window_manage() - Managed %s '%s' (client: %lu, frame: %lu)\n",
+           win_type == WIN_DIALOG ? "dialog" : "window",
            win->title, client, frame);
     printf("  Position: %d,%d  Size: %dx%d\n", frame_x, frame_y, frame_width, frame_height);
 
-    /* Draw titlebar and statusbar */
+    /* Draw titlebar */
     ui_draw_titlebar(win);
-    ui_draw_window_statusbar(win);
+
+    /* Only draw statusbar for normal windows */
+    if (win->type == WIN_NORMAL) {
+        ui_draw_window_statusbar(win);
+    }
 
     /* CRITICAL - Focus the new window! */
     window_focus(win);

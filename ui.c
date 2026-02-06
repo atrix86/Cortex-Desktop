@@ -327,6 +327,9 @@ int ui_titlebar_close_button_hit(ManagedWindow *win, int x, int y) {
 void ui_draw_window_statusbar(ManagedWindow *win) {
     if (!win || !display) return;
 
+    /* Dialogs don't have statusbar */
+    if (win->type == WIN_DIALOG) return;
+
     Visual *visual = DefaultVisual(display, visual_screen);
 
     /* Statusbar is at bottom of frame */
@@ -368,6 +371,9 @@ void ui_draw_window_statusbar(ManagedWindow *win) {
 /* Check if click is on resize grip (bottom-right) */
 int ui_resize_grip_hit(ManagedWindow *win, int x, int y) {
     if (!win) return 0;
+
+    /* Dialogs don't have resize grip */
+    if (win->type == WIN_DIALOG) return 0;
 
     int grip_x = win->width - RESIZE_GRIP_SIZE;
     int grip_y = win->height - WINDOW_STATUSBAR_HEIGHT;

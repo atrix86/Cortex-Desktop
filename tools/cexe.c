@@ -9,6 +9,7 @@
 #include <unistd.h>
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
+#include <X11/Xatom.h>
 #include <X11/keysym.h>
 #include <cairo/cairo.h>
 #include <cairo/cairo-xlib.h>
@@ -208,6 +209,12 @@ int main(int argc, char *argv[]) {
     hints->min_height = hints->max_height = WINDOW_HEIGHT;
     XSetWMNormalHints(display, window, hints);
     XFree(hints);
+
+    /* Mark as dialog window for Cortex WM */
+    Atom atom_type = XInternAtom(display, "_CORTEX_WINDOW_TYPE", False);
+    long win_type = 1;  /* WIN_DIALOG = 1 */
+    XChangeProperty(display, window, atom_type, XA_CARDINAL, 32,
+                    PropModeReplace, (unsigned char*)&win_type, 1);
 
     /* Select events */
     XSelectInput(display, window, ExposureMask | KeyPressMask);
