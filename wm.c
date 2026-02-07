@@ -376,10 +376,10 @@ static void handle_toolbar_action(const char *action) {
 
     if (strcmp(action, "mcp") == 0) {
         printf("MCP button - launching cmcp\n");
-        spawn("/opt/cortex-c/tools/cmcp");
+        spawn("/home/cortex/Cortex-Desktop/tools/cmcp");
     } else if (strcmp(action, "exe") == 0) {
         printf("EXE button - launching cexe\n");
-        spawn("/opt/cortex-c/tools/cexe");
+        spawn("/home/cortex/Cortex-Desktop/tools/cexe");
     } else if (strcmp(action, "info") == 0) {
         printf("INFO button clicked - not implemented yet\n");
     } else if (strcmp(action, "exit") == 0) {

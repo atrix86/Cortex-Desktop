@@ -19,7 +19,7 @@
 
 #define SOCKET_PATH_FMT "/tmp/cbash-%s.sock"
 #define PID_PATH_FMT "/tmp/cbash-%s.pid"
-#define CBASHD_PATH "/opt/cortex-c/tools/cbashd"
+#define CBASHD_PATH "/home/cortex/Cortex-Desktop/tools/cbashd"
 #define MAX_OUTPUT 65536
 
 static char server_id[32] = "";

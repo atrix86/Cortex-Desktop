@@ -22,7 +22,7 @@
 
 #define SOCKET_PATH_FMT "/tmp/cterm-%s.sock"
 #define PID_PATH_FMT "/tmp/cterm-%s.pid"
-#define CTERMD_PATH "/opt/cortex-c/tools/ctermd"
+#define CTERMD_PATH "/home/cortex/Cortex-Desktop/tools/ctermd"
 #define MAX_RESPONSE 65536
 
 static char server_id[32] = "";

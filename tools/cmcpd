@@ -21,9 +21,9 @@ from http.server import HTTPServer, BaseHTTPRequestHandler
 from typing import Any
 
 # Path to tools
-CCMD_PATH = "/opt/cortex-c/tools/ccmd"
-CBASH_PATH = "/opt/cortex-c/tools/cbash"
-CTERM_PATH = "/opt/cortex-c/tools/cterm"
+CCMD_PATH = "/home/cortex/Cortex-Desktop/tools/ccmd"
+CBASH_PATH = "/home/cortex/Cortex-Desktop/tools/cbash"
+CTERM_PATH = "/home/cortex/Cortex-Desktop/tools/cterm"
 SERVERS_DIR = "/tmp/cmcpd-servers"
 
 # Server instance info (set in main)

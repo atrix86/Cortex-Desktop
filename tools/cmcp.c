@@ -19,7 +19,7 @@
 #define WINDOW_WIDTH 350
 #define WINDOW_HEIGHT 280
 #define SERVERS_DIR "/tmp/cmcpd-servers"
-#define DAEMON_PATH "/opt/cortex-c/tools/cmcpd"
+#define DAEMON_PATH "/home/cortex/Cortex-Desktop/tools/cmcpd"
 #define MAX_SERVERS 10
 
 static Display *display;
