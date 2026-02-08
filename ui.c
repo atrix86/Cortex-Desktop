@@ -200,7 +200,16 @@ void ui_draw_desktop(void) {
         display, desktop_window, visual,
         screen_width, screen_height
     );
+    if (!surface || cairo_surface_status(surface) != CAIRO_STATUS_SUCCESS) {
+        if (surface) cairo_surface_destroy(surface);
+        return;
+    }
     cairo_t *cr = cairo_create(surface);
+    if (!cr || cairo_status(cr) != CAIRO_STATUS_SUCCESS) {
+        if (cr) cairo_destroy(cr);
+        cairo_surface_destroy(surface);
+        return;
+    }
 
     /* Background */
     cairo_set_source_rgb(cr, COLOR_BG_R, COLOR_BG_G, COLOR_BG_B);
@@ -251,7 +260,16 @@ void ui_draw_titlebar(ManagedWindow *win) {
         display, win->frame_window, visual,
         win->width, TITLEBAR_HEIGHT
     );
+    if (!surface || cairo_surface_status(surface) != CAIRO_STATUS_SUCCESS) {
+        if (surface) cairo_surface_destroy(surface);
+        return;
+    }
     cairo_t *cr = cairo_create(surface);
+    if (!cr || cairo_status(cr) != CAIRO_STATUS_SUCCESS) {
+        if (cr) cairo_destroy(cr);
+        cairo_surface_destroy(surface);
+        return;
+    }
 
     /* Titlebar background - different color for focused/unfocused */
     if (win->focused) {
@@ -337,7 +355,16 @@ void ui_draw_window_statusbar(ManagedWindow *win) {
         display, win->frame_window, visual,
         win->width, win->height
     );
+    if (!surface || cairo_surface_status(surface) != CAIRO_STATUS_SUCCESS) {
+        if (surface) cairo_surface_destroy(surface);
+        return;
+    }
     cairo_t *cr = cairo_create(surface);
+    if (!cr || cairo_status(cr) != CAIRO_STATUS_SUCCESS) {
+        if (cr) cairo_destroy(cr);
+        cairo_surface_destroy(surface);
+        return;
+    }
 
     /* Statusbar background - slightly darker than titlebar */
     cairo_set_source_rgb(cr, 0.18, 0.18, 0.18);
