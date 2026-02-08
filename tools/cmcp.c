@@ -52,9 +52,9 @@ static char secret_input[32] = "";
 static int input_focus = 0;  /* 0 = port, 1 = secret */
 
 /* Button areas */
-static struct { int x, y, w, h; } btn_start = {20, 210, 80, 35};
-static struct { int x, y, w, h; } btn_stop = {110, 210, 80, 35};
-static struct { int x, y, w, h; } btn_close = {250, 210, 80, 35};
+static struct { int x, y, w, h; } btn_start = {20, 210, 70, 35};
+static struct { int x, y, w, h; } btn_stop = {100, 210, 90, 35};
+static struct { int x, y, w, h; } btn_close = {260, 210, 70, 35};
 
 /* Scan for active servers */
 static void scan_servers(void) {
@@ -288,73 +288,101 @@ static void draw(void) {
         cairo_show_text(cr, "(no servers running)");
     }
 
-    /* Port input */
+    /* Port input field */
     cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
     cairo_set_font_size(cr, 11);
-    cairo_set_source_rgb(cr, 0.7, 0.7, 0.7);
-    cairo_move_to(cr, 20, 185);
-    cairo_show_text(cr, "Port:");
 
-    /* Port input field */
-    cairo_set_source_rgb(cr, 0.08, 0.08, 0.08);
-    cairo_rectangle(cr, 60, 170, 60, 22);
+    /* Port field background - highlight if focused */
+    if (input_focus == 0) {
+        cairo_set_source_rgb(cr, 0.15, 0.2, 0.15);  /* Greenish bg when focused */
+    } else {
+        cairo_set_source_rgb(cr, 0.08, 0.08, 0.08);
+    }
+    cairo_rectangle(cr, 20, 170, 80, 22);
     cairo_fill(cr);
-    cairo_set_source_rgb(cr, input_focus == 0 ? 0.0 : 0.3, 0.5, 0.3);
-    cairo_rectangle(cr, 60, 170, 60, 22);
+
+    /* Port field border */
+    cairo_set_source_rgb(cr, input_focus == 0 ? 0.0 : 0.3, input_focus == 0 ? 0.8 : 0.4, 0.3);
+    cairo_set_line_width(cr, input_focus == 0 ? 2 : 1);
+    cairo_rectangle(cr, 20, 170, 80, 22);
     cairo_stroke(cr);
 
+    /* Port label and text */
+    cairo_set_source_rgb(cr, 0.5, 0.5, 0.5);
+    cairo_move_to(cr, 25, 183);
+    cairo_show_text(cr, "Port:");
     cairo_set_source_rgb(cr, 0.0, 1.0, 0.0);
     cairo_select_font_face(cr, "Monospace", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
-    cairo_move_to(cr, 65, 186);
+    cairo_move_to(cr, 55, 183);
     cairo_show_text(cr, port_input);
 
-    /* Secret input */
-    cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
-    cairo_set_source_rgb(cr, 0.7, 0.7, 0.7);
-    cairo_move_to(cr, 130, 185);
-    cairo_show_text(cr, "Secret:");
-
-    /* Secret input field */
-    cairo_set_source_rgb(cr, 0.08, 0.08, 0.08);
-    cairo_rectangle(cr, 185, 170, 145, 22);
+    /* Secret field background - highlight if focused */
+    if (input_focus == 1) {
+        cairo_set_source_rgb(cr, 0.2, 0.2, 0.1);  /* Yellowish bg when focused */
+    } else {
+        cairo_set_source_rgb(cr, 0.08, 0.08, 0.08);
+    }
+    cairo_rectangle(cr, 110, 170, 220, 22);
     cairo_fill(cr);
-    cairo_set_source_rgb(cr, input_focus == 1 ? 0.0 : 0.3, 0.5, 0.3);
-    cairo_rectangle(cr, 185, 170, 145, 22);
+
+    /* Secret field border */
+    cairo_set_source_rgb(cr, input_focus == 1 ? 0.8 : 0.3, input_focus == 1 ? 0.8 : 0.4, input_focus == 1 ? 0.0 : 0.3);
+    cairo_set_line_width(cr, input_focus == 1 ? 2 : 1);
+    cairo_rectangle(cr, 110, 170, 220, 22);
     cairo_stroke(cr);
 
+    /* Secret label and text */
+    cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
+    cairo_set_source_rgb(cr, 0.5, 0.5, 0.5);
+    cairo_move_to(cr, 115, 183);
+    cairo_show_text(cr, "Secret:");
     cairo_set_source_rgb(cr, 0.8, 0.8, 0.0);
     cairo_select_font_face(cr, "Monospace", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
-    cairo_move_to(cr, 190, 186);
+    cairo_move_to(cr, 165, 183);
     cairo_show_text(cr, strlen(secret_input) > 0 ? secret_input : "(optional)");
 
     /* Start button */
     cairo_set_source_rgb(cr, 0.0, 0.4, 0.0);
     cairo_rectangle(cr, btn_start.x, btn_start.y, btn_start.w, btn_start.h);
     cairo_fill(cr);
-    cairo_set_source_rgb(cr, 0.0, 0.6, 0.0);
+    cairo_set_source_rgb(cr, 0.0, 0.8, 0.0);
     cairo_rectangle(cr, btn_start.x, btn_start.y, btn_start.w, btn_start.h);
     cairo_stroke(cr);
-    cairo_set_source_rgb(cr, 0.9, 0.9, 0.9);
+    cairo_set_source_rgb(cr, 1.0, 1.0, 1.0);
     cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
     cairo_set_font_size(cr, 11);
-    cairo_move_to(cr, btn_start.x + 20, btn_start.y + 22);
+    cairo_move_to(cr, btn_start.x + 15, btn_start.y + 22);
     cairo_show_text(cr, "Start");
 
-    /* Stop button */
+    /* Stop button - show selected server port */
     int can_stop = (selected_server >= 0 && selected_server < server_count);
     if (can_stop) {
         cairo_set_source_rgb(cr, 0.5, 0.0, 0.0);
     } else {
-        cairo_set_source_rgb(cr, 0.2, 0.2, 0.2);
+        cairo_set_source_rgb(cr, 0.15, 0.15, 0.15);
     }
     cairo_rectangle(cr, btn_stop.x, btn_stop.y, btn_stop.w, btn_stop.h);
     cairo_fill(cr);
-    cairo_set_source_rgb(cr, 0.6, 0.0, 0.0);
+    cairo_set_source_rgb(cr, can_stop ? 0.8 : 0.3, 0.0, 0.0);
     cairo_rectangle(cr, btn_stop.x, btn_stop.y, btn_stop.w, btn_stop.h);
     cairo_stroke(cr);
-    cairo_set_source_rgb(cr, 0.9, 0.9, 0.9);
-    cairo_move_to(cr, btn_stop.x + 22, btn_stop.y + 22);
-    cairo_show_text(cr, "Stop");
+
+    /* Stop button text - show port if selected */
+    if (can_stop) {
+        cairo_set_source_rgb(cr, 1.0, 1.0, 1.0);
+        char stop_label[32];
+        snprintf(stop_label, sizeof(stop_label), "Stop %d", servers[selected_server].port);
+        cairo_move_to(cr, btn_stop.x + 8, btn_stop.y + 22);
+        cairo_show_text(cr, stop_label);
+    } else {
+        cairo_set_source_rgb(cr, 0.4, 0.4, 0.4);
+        cairo_move_to(cr, btn_stop.x + 10, btn_stop.y + 16);
+        cairo_show_text(cr, "Stop");
+        cairo_set_font_size(cr, 8);
+        cairo_move_to(cr, btn_stop.x + 5, btn_stop.y + 28);
+        cairo_show_text(cr, "(select above)");
+        cairo_set_font_size(cr, 11);
+    }
 
     /* Close button */
     cairo_set_source_rgb(cr, 0.25, 0.25, 0.25);
@@ -364,7 +392,7 @@ static void draw(void) {
     cairo_rectangle(cr, btn_close.x, btn_close.y, btn_close.w, btn_close.h);
     cairo_stroke(cr);
     cairo_set_source_rgb(cr, 0.9, 0.9, 0.9);
-    cairo_move_to(cr, btn_close.x + 18, btn_close.y + 22);
+    cairo_move_to(cr, btn_close.x + 12, btn_close.y + 22);
     cairo_show_text(cr, "Close");
 
     cairo_destroy(cr);
@@ -388,14 +416,14 @@ static void handle_click(int x, int y) {
     }
 
     /* Port input field click */
-    if (in_rect(x, y, 60, 170, 60, 22)) {
+    if (in_rect(x, y, 20, 170, 80, 22)) {
         input_focus = 0;
         draw();
         return;
     }
 
     /* Secret input field click */
-    if (in_rect(x, y, 185, 170, 145, 22)) {
+    if (in_rect(x, y, 110, 170, 220, 22)) {
         input_focus = 1;
         draw();
         return;
