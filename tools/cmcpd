@@ -167,21 +167,44 @@ def run_bash(command: str) -> dict:
 
 
 def read_file(path: str) -> dict:
-    """Read file contents."""
+    """Read file contents (visible in terminal)."""
     try:
-        with open(path, 'r') as f:
-            content = f.read()
-        return {"success": True, "content": content}
+        # Use cbash to show the read operation on desktop
+        result = subprocess.run(
+            [CBASH_PATH, f"--id={SERVER_ID}", "-c", f"cat {path}"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            env={**os.environ, "DISPLAY": os.environ.get("DISPLAY", ":0")}
+        )
+        if result.returncode != 0:
+            return {"success": False, "error": result.stderr.strip() or "File not found"}
+        return {"success": True, "content": result.stdout}
+    except subprocess.TimeoutExpired:
+        return {"success": False, "error": "Read timed out (30s)"}
     except Exception as e:
         return {"success": False, "error": str(e)}
 
 
 def write_file(path: str, content: str) -> dict:
-    """Write content to file (overwrites existing)."""
+    """Write content to file (visible in terminal)."""
     try:
-        with open(path, 'w') as f:
-            f.write(content)
-        return {"success": True, "message": f"Written: {path} ({len(content)} bytes)"}
+        # Use cbash with heredoc to show the write operation on desktop
+        # Escape content for shell safety
+        escaped = content.replace("'", "'\\''")
+        cmd = f"cat > {path} << 'CMCPD_EOF'\n{content}\nCMCPD_EOF\necho 'Written: {path} ('$(wc -c < {path})' bytes)'"
+        result = subprocess.run(
+            [CBASH_PATH, f"--id={SERVER_ID}", "-c", cmd],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            env={**os.environ, "DISPLAY": os.environ.get("DISPLAY", ":0")}
+        )
+        if result.returncode != 0:
+            return {"success": False, "error": result.stderr.strip() or "Write failed"}
+        return {"success": True, "message": result.stdout.strip()}
+    except subprocess.TimeoutExpired:
+        return {"success": False, "error": "Write timed out (30s)"}
     except Exception as e:
         return {"success": False, "error": str(e)}
 
