@@ -299,84 +299,43 @@ static void draw(void) {
         cairo_show_text(cr, "(no servers running)");
     }
 
-    /* Input row - same layout as server list */
+    /* Input row - exactly same columns as header */
     int input_y = 70 + server_count * 20;
-    if (input_y < 90) input_y = 90;  /* Minimum position */
-    if (input_y > 150) input_y = 150;  /* Maximum position */
-
-    /* Separator line */
-    cairo_set_source_rgb(cr, 0.3, 0.3, 0.3);
-    cairo_set_line_width(cr, 1);
-    cairo_move_to(cr, 15, input_y - 5);
-    cairo_line_to(cr, WINDOW_WIDTH - 15, input_y - 5);
-    cairo_stroke(cr);
-
-    /* "New:" label */
-    cairo_set_source_rgb(cr, 0.0, 0.8, 0.0);
-    cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
-    cairo_set_font_size(cr, 9);
-    cairo_move_to(cr, 20, input_y + 12);
-    cairo_show_text(cr, "NEW");
+    if (input_y < 90) input_y = 90;
+    if (input_y > 170) input_y = 170;
 
     cairo_select_font_face(cr, "Monospace", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
     cairo_set_font_size(cr, 11);
+    cairo_set_source_rgb(cr, 0.8, 0.8, 0.8);
 
-    /* Input field helper macro-like drawing */
-    #define DRAW_INPUT(x, w, focus_idx, value, placeholder) do { \
-        if (input_focus == focus_idx) { \
-            cairo_set_source_rgb(cr, 0.15, 0.25, 0.15); \
-        } else { \
-            cairo_set_source_rgb(cr, 0.1, 0.1, 0.1); \
-        } \
-        cairo_rectangle(cr, x, input_y, w, 18); \
-        cairo_fill(cr); \
-        cairo_set_source_rgb(cr, input_focus == focus_idx ? 0.0 : 0.3, \
-                             input_focus == focus_idx ? 0.8 : 0.3, 0.3); \
-        cairo_set_line_width(cr, input_focus == focus_idx ? 2 : 1); \
-        cairo_rectangle(cr, x, input_y, w, 18); \
-        cairo_stroke(cr); \
-        cairo_set_source_rgb(cr, 0.0, 1.0, 0.0); \
-        cairo_move_to(cr, x + 3, input_y + 13); \
-        cairo_show_text(cr, strlen(value) > 0 ? value : placeholder); \
-    } while(0)
-
-    /* PORT input (column 1) */
-    DRAW_INPUT(50, 45, 0, input_port, "8081");
-
-    /* ID input (column 2) */
-    DRAW_INPUT(100, 55, 1, input_id, "(auto)");
-
-    /* SECRET input (column 3) - spans where PID would be */
-    cairo_set_source_rgb(cr, 0.8, 0.8, 0.0);
-    if (input_focus == 2) {
-        cairo_set_source_rgb(cr, 0.2, 0.2, 0.1);
-    } else {
-        cairo_set_source_rgb(cr, 0.1, 0.1, 0.1);
+    /* PORT input - same position as PORT column */
+    cairo_move_to(cr, 20, input_y);
+    cairo_show_text(cr, strlen(input_port) > 0 ? input_port : "_");
+    if (input_focus == 0) {
+        cairo_rectangle(cr, 18, input_y - 12, 55, 16);
+        cairo_stroke(cr);
     }
-    cairo_rectangle(cr, 160, input_y, 80, 18);
-    cairo_fill(cr);
-    cairo_set_source_rgb(cr, input_focus == 2 ? 0.8 : 0.3, input_focus == 2 ? 0.8 : 0.3, input_focus == 2 ? 0.0 : 0.3);
-    cairo_set_line_width(cr, input_focus == 2 ? 2 : 1);
-    cairo_rectangle(cr, 160, input_y, 80, 18);
-    cairo_stroke(cr);
-    cairo_set_source_rgb(cr, 0.8, 0.8, 0.0);
-    cairo_move_to(cr, 163, input_y + 13);
+
+    /* ID input - same position as ID column */
+    cairo_move_to(cr, 80, input_y);
+    cairo_show_text(cr, strlen(input_id) > 0 ? input_id : "(auto)");
+    if (input_focus == 1) {
+        cairo_rectangle(cr, 78, input_y - 12, 75, 16);
+        cairo_stroke(cr);
+    }
+
+    /* SECRET input - where PID column is */
+    cairo_move_to(cr, 160, input_y);
     cairo_show_text(cr, strlen(input_secret) > 0 ? input_secret : "(none)");
+    if (input_focus == 2) {
+        cairo_rectangle(cr, 158, input_y - 12, 80, 16);
+        cairo_stroke(cr);
+    }
 
-    #undef DRAW_INPUT
-
-    /* Start button - inline with input row */
-    cairo_set_source_rgb(cr, 0.0, 0.4, 0.0);
-    cairo_rectangle(cr, 250, input_y, 50, 18);
-    cairo_fill(cr);
+    /* Start text - where STATUS column is */
     cairo_set_source_rgb(cr, 0.0, 0.8, 0.0);
-    cairo_rectangle(cr, 250, input_y, 50, 18);
-    cairo_stroke(cr);
-    cairo_set_source_rgb(cr, 1.0, 1.0, 1.0);
-    cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
-    cairo_set_font_size(cr, 10);
-    cairo_move_to(cr, 260, input_y + 13);
-    cairo_show_text(cr, "Start");
+    cairo_move_to(cr, 270, input_y);
+    cairo_show_text(cr, "[START]");
 
     /* Bottom buttons */
     cairo_set_font_size(cr, 11);
@@ -452,37 +411,36 @@ static void handle_click(int x, int y) {
         return;
     }
 
-    /* Port input field click */
-    if (in_rect(x, y, 50, input_y, 45, 18)) {
-        input_focus = 0;
-        draw();
-        return;
-    }
-
-    /* ID input field click */
-    if (in_rect(x, y, 100, input_y, 55, 18)) {
-        input_focus = 1;
-        draw();
-        return;
-    }
-
-    /* Secret input field click */
-    if (in_rect(x, y, 160, input_y, 80, 18)) {
-        input_focus = 2;
-        draw();
-        return;
-    }
-
-    /* Start button (inline) */
-    if (in_rect(x, y, 250, input_y, 50, 18)) {
-        int port = atoi(input_port);
-        if (port > 0 && port < 65536) {
-            start_daemon(port, input_id, input_secret);
-            /* Clear secret after start */
-            memset(input_secret, 0, sizeof(input_secret));
+    /* Input row clicks - check if in input row area */
+    if (y >= input_y - 15 && y <= input_y + 5) {
+        /* Port field */
+        if (x >= 18 && x < 75) {
+            input_focus = 0;
             draw();
+            return;
         }
-        return;
+        /* ID field */
+        if (x >= 78 && x < 155) {
+            input_focus = 1;
+            draw();
+            return;
+        }
+        /* Secret field */
+        if (x >= 158 && x < 245) {
+            input_focus = 2;
+            draw();
+            return;
+        }
+        /* Start button */
+        if (x >= 265 && x < 330) {
+            int port = atoi(input_port);
+            if (port > 0 && port < 65536) {
+                start_daemon(port, input_id, input_secret);
+                memset(input_secret, 0, sizeof(input_secret));
+                draw();
+            }
+            return;
+        }
     }
 
     /* Stop button */
