@@ -325,13 +325,7 @@ static void draw(void) {
     cairo_set_source_rgb(cr, 0.8, 0.8, 0.0);
     cairo_select_font_face(cr, "Monospace", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
     cairo_move_to(cr, 190, 186);
-    /* Show asterisks for secret */
-    char masked[32];
-    size_t slen = strlen(secret_input);
-    if (slen > 30) slen = 30;
-    memset(masked, '*', slen);
-    masked[slen] = '\0';
-    cairo_show_text(cr, slen > 0 ? masked : "(optional)");
+    cairo_show_text(cr, strlen(secret_input) > 0 ? secret_input : "(optional)");
 
     /* Start button */
     cairo_set_source_rgb(cr, 0.0, 0.4, 0.0);
