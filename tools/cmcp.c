@@ -238,13 +238,13 @@ static void draw(void) {
     cairo_set_source_rgb(cr, 0.5, 0.5, 0.5);
     cairo_move_to(cr, 20, 50);
     cairo_show_text(cr, "PORT");
-    cairo_move_to(cr, 80, 50);
+    cairo_move_to(cr, 70, 50);
     cairo_show_text(cr, "ID");
-    cairo_move_to(cr, 160, 50);
+    cairo_move_to(cr, 145, 50);
     cairo_show_text(cr, "PID");
-    cairo_move_to(cr, 220, 50);
+    cairo_move_to(cr, 200, 50);
     cairo_show_text(cr, "AUTH");
-    cairo_move_to(cr, 270, 50);
+    cairo_move_to(cr, 280, 50);
     cairo_show_text(cr, "STATUS");
 
     /* Server list */
@@ -274,20 +274,17 @@ static void draw(void) {
         cairo_move_to(cr, 160, y);
         cairo_show_text(cr, buf);
 
-        /* Auth status */
+        /* Auth status - show ***** if password set, empty if not */
         if (servers[i].auth) {
-            cairo_set_source_rgb(cr, 0.8, 0.8, 0.0);  /* Yellow for locked */
-            cairo_move_to(cr, 220, y);
-            cairo_show_text(cr, "YES");
-        } else {
-            cairo_set_source_rgb(cr, 0.5, 0.5, 0.5);
-            cairo_move_to(cr, 220, y);
-            cairo_show_text(cr, "NO");
+            cairo_set_source_rgb(cr, 0.8, 0.8, 0.8);
+            cairo_move_to(cr, 200, y);
+            cairo_show_text(cr, "*****");
         }
+        /* No text shown when auth=0 */
 
         if (servers[i].active) {
             cairo_set_source_rgb(cr, 0.0, 0.8, 0.0);
-            cairo_move_to(cr, 270, y);
+            cairo_move_to(cr, 280, y);
             cairo_show_text(cr, "RUN");
         }
 
@@ -325,11 +322,14 @@ static void draw(void) {
         cairo_stroke(cr);
     }
 
-    /* SECRET input - where PID column is */
-    cairo_move_to(cr, 160, input_y);
-    cairo_show_text(cr, strlen(input_secret) > 0 ? input_secret : "(none)");
+    /* SECRET input - at AUTH column position */
+    cairo_move_to(cr, 200, input_y);
+    if (strlen(input_secret) > 0) {
+        cairo_show_text(cr, "*****");
+    }
+    /* Empty when no secret */
     if (input_focus == 2) {
-        cairo_rectangle(cr, 158, input_y - 12, 80, 16);
+        cairo_rectangle(cr, 198, input_y - 12, 75, 16);
         cairo_stroke(cr);
     }
 
@@ -419,8 +419,8 @@ static void handle_click(int x, int y) {
             draw();
             return;
         }
-        /* Secret field */
-        if (x >= 158 && x < 260) {
+        /* Secret field - at AUTH column */
+        if (x >= 198 && x < 275) {
             input_focus = 2;
             draw();
             return;
