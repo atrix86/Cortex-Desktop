@@ -9,6 +9,9 @@
 #include <signal.h>
 #include <dirent.h>
 #include <sys/stat.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
 #include <X11/Xatom.h>
@@ -34,6 +37,7 @@ typedef struct {
     int pid;
     char id[16];
     int active;
+    int auth;  /* 1 if authentication required */
 } ServerInfo;
 
 static ServerInfo servers[MAX_SERVERS];
@@ -43,10 +47,14 @@ static int selected_server = -1;
 /* Port input */
 static char port_input[8] = "8081";
 
+/* Secret input */
+static char secret_input[32] = "";
+static int input_focus = 0;  /* 0 = port, 1 = secret */
+
 /* Button areas */
-static struct { int x, y, w, h; } btn_start = {20, 230, 80, 35};
-static struct { int x, y, w, h; } btn_stop = {110, 230, 80, 35};
-static struct { int x, y, w, h; } btn_close = {250, 230, 80, 35};
+static struct { int x, y, w, h; } btn_start = {20, 210, 80, 35};
+static struct { int x, y, w, h; } btn_stop = {110, 210, 80, 35};
+static struct { int x, y, w, h; } btn_close = {250, 210, 80, 35};
 
 /* Scan for active servers */
 static void scan_servers(void) {
@@ -92,6 +100,11 @@ static void scan_servers(void) {
                 s->pid = atoi(pid_start + 6);
             }
 
+            char *auth_start = strstr(buf, "\"auth\":");
+            if (auth_start) {
+                s->auth = (strncmp(auth_start + 7, "true", 4) == 0) ? 1 : 0;
+            }
+
             /* Check if process is still running */
             if (s->pid > 0 && kill(s->pid, 0) == 0) {
                 s->active = 1;
@@ -109,7 +122,7 @@ static void scan_servers(void) {
 }
 
 /* Start new daemon */
-static void start_daemon(int port) {
+static void start_daemon(int port, const char *secret) {
     /* Check if port already in use */
     for (int i = 0; i < server_count; i++) {
         if (servers[i].port == port && servers[i].active) {
@@ -126,7 +139,13 @@ static void start_daemon(int port) {
         char port_str[16];
         snprintf(port_str, sizeof(port_str), "%d", port);
 
-        execlp("python3", "python3", DAEMON_PATH, "--port", port_str, NULL);
+        if (secret && strlen(secret) > 0) {
+            char secret_arg[64];
+            snprintf(secret_arg, sizeof(secret_arg), "--secret=%s", secret);
+            execlp("python3", "python3", DAEMON_PATH, "--port", port_str, secret_arg, NULL);
+        } else {
+            execlp("python3", "python3", DAEMON_PATH, "--port", port_str, NULL);
+        }
         perror("exec failed");
         exit(1);
     }
@@ -135,13 +154,51 @@ static void start_daemon(int port) {
     scan_servers();
 }
 
-/* Stop daemon */
+/* Send HTTP GET request to server */
+static int http_get(int port, const char *path) {
+    int sock = socket(AF_INET, SOCK_STREAM, 0);
+    if (sock < 0) return -1;
+
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(port);
+    addr.sin_addr.s_addr = inet_addr("127.0.0.1");
+
+    if (connect(sock, (struct sockaddr*)&addr, sizeof(addr)) < 0) {
+        close(sock);
+        return -1;
+    }
+
+    char request[256];
+    snprintf(request, sizeof(request),
+        "GET %s HTTP/1.0\r\n"
+        "Host: 127.0.0.1:%d\r\n"
+        "Connection: close\r\n\r\n",
+        path, port);
+
+    write(sock, request, strlen(request));
+
+    /* Read response (just drain it) */
+    char buf[512];
+    while (read(sock, buf, sizeof(buf)) > 0);
+
+    close(sock);
+    return 0;
+}
+
+/* Stop daemon via /exit endpoint */
 static void stop_daemon(int index) {
     if (index < 0 || index >= server_count) return;
     if (!servers[index].active) return;
 
-    kill(servers[index].pid, SIGTERM);
-    usleep(200000);
+    /* Try graceful shutdown via HTTP /exit */
+    if (http_get(servers[index].port, "/exit") < 0) {
+        /* Fallback to SIGTERM if HTTP fails */
+        kill(servers[index].pid, SIGTERM);
+    }
+
+    usleep(500000);  /* Wait for shutdown */
     scan_servers();
     selected_server = -1;
 }
@@ -171,9 +228,11 @@ static void draw(void) {
     cairo_show_text(cr, "PORT");
     cairo_move_to(cr, 80, 50);
     cairo_show_text(cr, "ID");
-    cairo_move_to(cr, 180, 50);
+    cairo_move_to(cr, 160, 50);
     cairo_show_text(cr, "PID");
-    cairo_move_to(cr, 250, 50);
+    cairo_move_to(cr, 220, 50);
+    cairo_show_text(cr, "AUTH");
+    cairo_move_to(cr, 270, 50);
     cairo_show_text(cr, "STATUS");
 
     /* Server list */
@@ -200,13 +259,24 @@ static void draw(void) {
         cairo_show_text(cr, servers[i].id);
 
         snprintf(buf, sizeof(buf), "%d", servers[i].pid);
-        cairo_move_to(cr, 180, y);
+        cairo_move_to(cr, 160, y);
         cairo_show_text(cr, buf);
+
+        /* Auth status */
+        if (servers[i].auth) {
+            cairo_set_source_rgb(cr, 0.8, 0.8, 0.0);  /* Yellow for locked */
+            cairo_move_to(cr, 220, y);
+            cairo_show_text(cr, "YES");
+        } else {
+            cairo_set_source_rgb(cr, 0.5, 0.5, 0.5);
+            cairo_move_to(cr, 220, y);
+            cairo_show_text(cr, "NO");
+        }
 
         if (servers[i].active) {
             cairo_set_source_rgb(cr, 0.0, 0.8, 0.0);
-            cairo_move_to(cr, 250, y);
-            cairo_show_text(cr, "RUNNING");
+            cairo_move_to(cr, 270, y);
+            cairo_show_text(cr, "RUN");
         }
 
         y += 20;
@@ -222,21 +292,46 @@ static void draw(void) {
     cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
     cairo_set_font_size(cr, 11);
     cairo_set_source_rgb(cr, 0.7, 0.7, 0.7);
-    cairo_move_to(cr, 20, 200);
-    cairo_show_text(cr, "New Port:");
+    cairo_move_to(cr, 20, 185);
+    cairo_show_text(cr, "Port:");
 
-    /* Input field */
+    /* Port input field */
     cairo_set_source_rgb(cr, 0.08, 0.08, 0.08);
-    cairo_rectangle(cr, 90, 185, 80, 22);
+    cairo_rectangle(cr, 60, 170, 60, 22);
     cairo_fill(cr);
-    cairo_set_source_rgb(cr, 0.3, 0.5, 0.3);
-    cairo_rectangle(cr, 90, 185, 80, 22);
+    cairo_set_source_rgb(cr, input_focus == 0 ? 0.0 : 0.3, 0.5, 0.3);
+    cairo_rectangle(cr, 60, 170, 60, 22);
     cairo_stroke(cr);
 
     cairo_set_source_rgb(cr, 0.0, 1.0, 0.0);
     cairo_select_font_face(cr, "Monospace", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
-    cairo_move_to(cr, 95, 201);
+    cairo_move_to(cr, 65, 186);
     cairo_show_text(cr, port_input);
+
+    /* Secret input */
+    cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
+    cairo_set_source_rgb(cr, 0.7, 0.7, 0.7);
+    cairo_move_to(cr, 130, 185);
+    cairo_show_text(cr, "Secret:");
+
+    /* Secret input field */
+    cairo_set_source_rgb(cr, 0.08, 0.08, 0.08);
+    cairo_rectangle(cr, 185, 170, 145, 22);
+    cairo_fill(cr);
+    cairo_set_source_rgb(cr, input_focus == 1 ? 0.0 : 0.3, 0.5, 0.3);
+    cairo_rectangle(cr, 185, 170, 145, 22);
+    cairo_stroke(cr);
+
+    cairo_set_source_rgb(cr, 0.8, 0.8, 0.0);
+    cairo_select_font_face(cr, "Monospace", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
+    cairo_move_to(cr, 190, 186);
+    /* Show asterisks for secret */
+    char masked[32];
+    size_t slen = strlen(secret_input);
+    if (slen > 30) slen = 30;
+    memset(masked, '*', slen);
+    masked[slen] = '\0';
+    cairo_show_text(cr, slen > 0 ? masked : "(optional)");
 
     /* Start button */
     cairo_set_source_rgb(cr, 0.0, 0.4, 0.0);
@@ -298,11 +393,27 @@ static void handle_click(int x, int y) {
         return;
     }
 
+    /* Port input field click */
+    if (in_rect(x, y, 60, 170, 60, 22)) {
+        input_focus = 0;
+        draw();
+        return;
+    }
+
+    /* Secret input field click */
+    if (in_rect(x, y, 185, 170, 145, 22)) {
+        input_focus = 1;
+        draw();
+        return;
+    }
+
     /* Start button */
     if (in_rect(x, y, btn_start.x, btn_start.y, btn_start.w, btn_start.h)) {
         int port = atoi(port_input);
         if (port > 0 && port < 65536) {
-            start_daemon(port);
+            start_daemon(port, secret_input);
+            /* Clear secret after start for security */
+            memset(secret_input, 0, sizeof(secret_input));
             draw();
         }
         return;
@@ -334,31 +445,59 @@ static void handle_key(XKeyEvent *ev) {
         return;
     }
 
+    if (keysym == XK_Tab) {
+        input_focus = (input_focus + 1) % 2;
+        draw();
+        return;
+    }
+
     if (keysym == XK_Return) {
         int port = atoi(port_input);
         if (port > 0 && port < 65536) {
-            start_daemon(port);
+            start_daemon(port, secret_input);
+            memset(secret_input, 0, sizeof(secret_input));
             draw();
         }
         return;
     }
 
     if (keysym == XK_BackSpace) {
-        int plen = strlen(port_input);
-        if (plen > 0) {
-            port_input[plen - 1] = '\0';
-            draw();
+        if (input_focus == 0) {
+            int plen = strlen(port_input);
+            if (plen > 0) {
+                port_input[plen - 1] = '\0';
+                draw();
+            }
+        } else {
+            int slen = strlen(secret_input);
+            if (slen > 0) {
+                secret_input[slen - 1] = '\0';
+                draw();
+            }
         }
         return;
     }
 
-    /* Number input */
-    if (len > 0 && buf[0] >= '0' && buf[0] <= '9') {
-        int plen = strlen(port_input);
-        if (plen < 5) {
-            port_input[plen] = buf[0];
-            port_input[plen + 1] = '\0';
-            draw();
+    /* Character input */
+    if (len > 0 && buf[0] >= 32 && buf[0] < 127) {
+        if (input_focus == 0) {
+            /* Port: only numbers */
+            if (buf[0] >= '0' && buf[0] <= '9') {
+                int plen = strlen(port_input);
+                if (plen < 5) {
+                    port_input[plen] = buf[0];
+                    port_input[plen + 1] = '\0';
+                    draw();
+                }
+            }
+        } else {
+            /* Secret: any printable character */
+            int slen = strlen(secret_input);
+            if (slen < 30) {
+                secret_input[slen] = buf[0];
+                secret_input[slen + 1] = '\0';
+                draw();
+            }
         }
     }
 }

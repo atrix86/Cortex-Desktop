@@ -29,6 +29,7 @@ SERVERS_DIR = "/tmp/cmcpd-servers"
 # Server instance info (set in main)
 SERVER_ID = ""
 SERVER_PORT = 0
+SERVER_SECRET = ""  # Optional password for authentication
 
 # ============================================================
 # IPC Bridge
@@ -381,6 +382,32 @@ class MCPHandler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
         print(f"[HTTP] {args[0]}")
 
+    def check_auth(self) -> bool:
+        """Check authentication if secret is configured."""
+        if not SERVER_SECRET:
+            return True  # No auth required
+
+        # Check Authorization header: "Bearer {secret}" or "{secret}"
+        auth = self.headers.get('Authorization', '')
+        if auth.startswith('Bearer '):
+            auth = auth[7:]
+
+        # Also check X-MCP-Secret header
+        secret_header = self.headers.get('X-MCP-Secret', '')
+
+        if auth == SERVER_SECRET or secret_header == SERVER_SECRET:
+            return True
+
+        return False
+
+    def send_unauthorized(self):
+        """Send 401 Unauthorized response."""
+        self.send_response(401)
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('WWW-Authenticate', 'Bearer')
+        self.end_headers()
+        self.wfile.write(b'{"error": "Unauthorized - secret required"}')
+
     def send_json(self, data: dict, status: int = 200):
         body = json.dumps(data).encode('utf-8')
         self.send_response(status)
@@ -400,20 +427,44 @@ class MCPHandler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         """Handle GET requests."""
+        # Health check is always public (but doesn't reveal secret)
         if self.path == '/health':
-            self.send_json({"status": "ok", "server": "cmcpd", "id": SERVER_ID, "port": SERVER_PORT})
-        elif self.path == '/tools':
+            self.send_json({
+                "status": "ok",
+                "server": "cmcpd",
+                "id": SERVER_ID,
+                "port": SERVER_PORT,
+                "auth_required": bool(SERVER_SECRET)
+            })
+            return
+
+        # All other endpoints require auth
+        if not self.check_auth():
+            self.send_unauthorized()
+            return
+
+        if self.path == '/tools':
             tools_list = [{"name": n, "description": i["description"]} for n, i in TOOLS.items()]
             self.send_json({"tools": tools_list})
         elif self.path == '/windows':
             self.send_json(list_windows())
         elif self.path == '/focused':
             self.send_json(get_focused())
+        elif self.path == '/exit':
+            self.send_json({"status": "ok", "message": "Server shutting down"})
+            # Schedule shutdown after response is sent
+            import threading
+            threading.Timer(0.5, lambda: os.kill(os.getpid(), signal.SIGTERM)).start()
         else:
             self.send_json({"error": "Not found"}, 404)
 
     def do_POST(self):
         """Handle POST requests (MCP protocol)."""
+        # All POST endpoints require auth
+        if not self.check_auth():
+            self.send_unauthorized()
+            return
+
         content_length = int(self.headers.get('Content-Length', 0))
         body = self.rfile.read(content_length).decode('utf-8')
 
@@ -464,7 +515,8 @@ def write_server_info():
     info = {
         "id": SERVER_ID,
         "port": SERVER_PORT,
-        "pid": os.getpid()
+        "pid": os.getpid(),
+        "auth": bool(SERVER_SECRET)  # Indicates if auth is required (secret NOT stored!)
     }
     with open(get_server_file(), 'w') as f:
         json.dump(info, f)
@@ -482,17 +534,19 @@ def signal_handler(sig, frame):
 
 
 def main():
-    global SERVER_ID, SERVER_PORT
+    global SERVER_ID, SERVER_PORT, SERVER_SECRET
 
     parser = argparse.ArgumentParser(description='Cortex MCP Daemon')
     parser.add_argument('--port', type=int, default=8081, help='Port to listen on')
     parser.add_argument('--host', default='0.0.0.0', help='Host to bind to')
     parser.add_argument('--id', default=None, help='Server ID (random if not specified)')
+    parser.add_argument('--secret', default='', help='Secret/password for authentication (optional)')
     args = parser.parse_args()
 
     # Set global server info
     SERVER_PORT = args.port
     SERVER_ID = args.id if args.id else generate_id()
+    SERVER_SECRET = args.secret
 
     # Setup signal handlers
     signal.signal(signal.SIGINT, signal_handler)
@@ -507,14 +561,18 @@ def main():
     print(f"  ID:   {SERVER_ID}")
     print(f"  Port: {SERVER_PORT}")
     print(f"  PID:  {os.getpid()}")
+    print(f"  Auth: {'ENABLED (secret required)' if SERVER_SECRET else 'DISABLED (open access)'}")
     print(f"  URL:  http://{args.host}:{args.port}")
     print(f"Endpoints:")
-    print(f"  GET  /health      - Health check (includes ID)")
+    print(f"  GET  /health      - Health check (public)")
+    print(f"  GET  /exit        - Shutdown server (auth required)")
     print(f"  GET  /tools       - List tools")
     print(f"  GET  /windows     - List windows")
     print(f"  GET  /focused     - Get focused window")
     print(f"  POST /mcp         - MCP JSON-RPC")
     print(f"  POST /call/<tool> - Direct tool call")
+    if SERVER_SECRET:
+        print(f"Auth header: 'Authorization: Bearer <secret>' or 'X-MCP-Secret: <secret>'")
     print()
 
     try:
