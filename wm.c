@@ -157,21 +157,34 @@ static void handle_client_message(XClientMessageEvent *ev) {
             break;
 
         case CORTEX_CMD_LIST_WINDOWS: {
-            /* Build JSON-like list of windows */
+            /* Build JSON-like list of windows with bounds checking */
+            size_t remaining = sizeof(response) - 1;
             char *p = response;
-            p += sprintf(p, "[");
+            int written = snprintf(p, remaining, "[");
+            if (written > 0 && (size_t)written < remaining) {
+                p += written;
+                remaining -= written;
+            }
             int count = window_get_count();
-            for (int i = 0; i < count; i++) {
+            for (int i = 0; i < count && remaining > 100; i++) {
                 ManagedWindow *win = window_get(i);
                 if (win) {
-                    if (i > 0) p += sprintf(p, ",");
-                    p += sprintf(p, "{\"id\":%lu,\"title\":\"%s\",\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d,\"focused\":%d}",
-                                 win->client_window, win->title,
+                    /* Truncate title to prevent overflow */
+                    char safe_title[64];
+                    snprintf(safe_title, sizeof(safe_title), "%.60s", win->title ? win->title : "");
+
+                    written = snprintf(p, remaining, "%s{\"id\":%lu,\"title\":\"%s\",\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d,\"focused\":%d}",
+                                 i > 0 ? "," : "",
+                                 win->client_window, safe_title,
                                  win->x, win->y, win->width, win->height,
                                  win->focused);
+                    if (written > 0 && (size_t)written < remaining) {
+                        p += written;
+                        remaining -= written;
+                    }
                 }
             }
-            sprintf(p, "]");
+            snprintf(p, remaining, "]");
             ipc_set_response(response);
             break;
         }
