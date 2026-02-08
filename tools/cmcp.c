@@ -95,14 +95,18 @@ static void scan_servers(void) {
             /* Parse JSON: {"id":"xxx","port":8081,"pid":1234} */
             ServerInfo *s = &servers[server_count];
 
-            char *id_start = strstr(buf, "\"id\":\"");
+            char *id_start = strstr(buf, "\"id\":");
             if (id_start) {
-                id_start += 6;
+                id_start += 5;
+                /* Skip space and opening quote */
+                while (*id_start == ' ') id_start++;
+                if (*id_start == '"') id_start++;
                 char *id_end = strchr(id_start, '"');
                 if (id_end) {
                     int len = id_end - id_start;
                     if (len > 15) len = 15;
                     strncpy(s->id, id_start, len);
+                    s->id[len] = '\0';
                 }
             }
 
