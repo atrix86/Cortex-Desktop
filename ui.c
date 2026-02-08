@@ -267,12 +267,13 @@ void ui_draw_titlebar(ManagedWindow *win) {
     cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
     cairo_set_font_size(cr, 13);
 
-    /* Truncate title if too long */
+    /* Truncate title if too long - use snprintf for safety */
     char title[64];
-    strncpy(title, win->title, 60);
-    title[60] = '\0';
-    if (strlen(win->title) > 60) {
-        strcat(title, "...");
+    size_t title_len = strlen(win->title);
+    if (title_len > 60) {
+        snprintf(title, sizeof(title), "%.60s...", win->title);
+    } else {
+        snprintf(title, sizeof(title), "%s", win->title);
     }
 
     cairo_move_to(cr, 10, 20);
