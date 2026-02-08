@@ -37,6 +37,7 @@ typedef struct {
     int port;
     int pid;
     char id[16];
+    char user[16];
     int active;
     int auth;  /* 1 if authentication required */
 } ServerInfo;
@@ -48,16 +49,17 @@ static int selected_server = -1;
 /* Input fields for new server */
 static char input_port[8] = "";
 static char input_id[16] = "";
+static char input_user[16] = "";
 static char input_secret[32] = "";
-static int input_focus = 0;  /* 0=port, 1=id, 2=secret */
+static int input_focus = 0;  /* 0=port, 1=id, 2=user, 3=secret */
 
 /* Column positions and widths */
 #define COL_PORT_X   18
 #define COL_PORT_W   47
 #define COL_ID_X     70
 #define COL_ID_W     70
-#define COL_PID_X    145
-#define COL_PID_W    50
+#define COL_USER_X   145
+#define COL_USER_W   50
 #define COL_AUTH_X   200
 #define COL_AUTH_W   75
 #define COL_STATUS_X 280
@@ -122,6 +124,20 @@ static void scan_servers(void) {
                 pid_start += 6;
                 while (*pid_start == ' ') pid_start++;
                 s->pid = atoi(pid_start);
+            }
+
+            char *user_start = strstr(buf, "\"user\":");
+            if (user_start) {
+                user_start += 7;
+                while (*user_start == ' ') user_start++;
+                if (*user_start == '"') user_start++;
+                char *user_end = strchr(user_start, '"');
+                if (user_end) {
+                    int len = user_end - user_start;
+                    if (len > 15) len = 15;
+                    strncpy(s->user, user_start, len);
+                    s->user[len] = '\0';
+                }
             }
 
             char *auth_start = strstr(buf, "\"auth\":");
@@ -213,14 +229,22 @@ static void start_daemon(int port, const char *id, const char *secret) {
     usleep(500000);  /* Wait for server to start */
     scan_servers();
 
+    char cmd[64];
+    char resp[64];
+
+    /* Set user via control socket if provided */
+    if (strlen(input_user) > 0) {
+        snprintf(cmd, sizeof(cmd), "set user %s", input_user);
+        control_cmd(port, cmd, resp, sizeof(resp));
+    }
+
     /* Set password via control socket if provided */
     if (secret && strlen(secret) > 0) {
-        char cmd[64];
-        char resp[64];
         snprintf(cmd, sizeof(cmd), "set pass %s", secret);
         control_cmd(port, cmd, resp, sizeof(resp));
-        scan_servers();  /* Refresh to see auth status */
     }
+
+    scan_servers();  /* Refresh to see status */
 }
 
 /* Stop daemon via control socket */
@@ -266,7 +290,7 @@ static void draw(void) {
     cairo_move_to(cr, 70, 50);
     cairo_show_text(cr, "ID");
     cairo_move_to(cr, 145, 50);
-    cairo_show_text(cr, "PID");
+    cairo_show_text(cr, "USER");
     cairo_move_to(cr, 200, 50);
     cairo_show_text(cr, "AUTH");
     cairo_move_to(cr, 280, 50);
@@ -286,7 +310,7 @@ static void draw(void) {
             cairo_set_source_rgb(cr, 0.2, 0.3, 0.4);
             cairo_rectangle(cr, COL_PORT_X, row_y, COL_PORT_W, ROW_HEIGHT);
             cairo_rectangle(cr, COL_ID_X, row_y, COL_ID_W, ROW_HEIGHT);
-            cairo_rectangle(cr, COL_PID_X, row_y, COL_PID_W, ROW_HEIGHT);
+            cairo_rectangle(cr, COL_USER_X, row_y, COL_USER_W, ROW_HEIGHT);
             cairo_rectangle(cr, COL_AUTH_X, row_y, COL_AUTH_W, ROW_HEIGHT);
             cairo_rectangle(cr, COL_STATUS_X, row_y, COL_STATUS_W, ROW_HEIGHT);
             cairo_fill(cr);
@@ -296,7 +320,7 @@ static void draw(void) {
         cairo_set_source_rgb(cr, 0.3, 0.3, 0.3);
         cairo_rectangle(cr, COL_PORT_X, row_y, COL_PORT_W, ROW_HEIGHT);
         cairo_rectangle(cr, COL_ID_X, row_y, COL_ID_W, ROW_HEIGHT);
-        cairo_rectangle(cr, COL_PID_X, row_y, COL_PID_W, ROW_HEIGHT);
+        cairo_rectangle(cr, COL_USER_X, row_y, COL_USER_W, ROW_HEIGHT);
         cairo_rectangle(cr, COL_AUTH_X, row_y, COL_AUTH_W, ROW_HEIGHT);
         cairo_rectangle(cr, COL_STATUS_X, row_y, COL_STATUS_W, ROW_HEIGHT);
         cairo_stroke(cr);
@@ -312,9 +336,8 @@ static void draw(void) {
         cairo_move_to(cr, COL_ID_X + 3, y);
         cairo_show_text(cr, servers[i].id);
 
-        snprintf(buf, sizeof(buf), "%d", servers[i].pid);
-        cairo_move_to(cr, COL_PID_X + 3, y);
-        cairo_show_text(cr, buf);
+        cairo_move_to(cr, COL_USER_X + 3, y);
+        cairo_show_text(cr, servers[i].user);
 
         /* Auth status - show ***** if password set, empty if not */
         if (servers[i].auth) {
@@ -350,6 +373,7 @@ static void draw(void) {
     cairo_set_source_rgb(cr, 0.3, 0.3, 0.3);
     cairo_rectangle(cr, COL_PORT_X, input_row_y, COL_PORT_W, ROW_HEIGHT);
     cairo_rectangle(cr, COL_ID_X, input_row_y, COL_ID_W, ROW_HEIGHT);
+    cairo_rectangle(cr, COL_USER_X, input_row_y, COL_USER_W, ROW_HEIGHT);
     cairo_rectangle(cr, COL_AUTH_X, input_row_y, COL_AUTH_W, ROW_HEIGHT);
     cairo_stroke(cr);
 
@@ -359,6 +383,8 @@ static void draw(void) {
         cairo_rectangle(cr, COL_PORT_X, input_row_y, COL_PORT_W, ROW_HEIGHT);
     } else if (input_focus == 1) {
         cairo_rectangle(cr, COL_ID_X, input_row_y, COL_ID_W, ROW_HEIGHT);
+    } else if (input_focus == 2) {
+        cairo_rectangle(cr, COL_USER_X, input_row_y, COL_USER_W, ROW_HEIGHT);
     } else {
         cairo_rectangle(cr, COL_AUTH_X, input_row_y, COL_AUTH_W, ROW_HEIGHT);
     }
@@ -386,6 +412,16 @@ static void draw(void) {
         cairo_show_text(cr, "|");
     }
 
+    /* USER input with cursor */
+    cairo_move_to(cr, COL_USER_X + 3, input_y);
+    cairo_show_text(cr, input_user);
+    if (input_focus == 2) {
+        cairo_text_extents_t ext;
+        cairo_text_extents(cr, input_user, &ext);
+        cairo_move_to(cr, COL_USER_X + 3 + ext.x_advance, input_y);
+        cairo_show_text(cr, "|");
+    }
+
     /* SECRET input with cursor - show * for each character */
     cairo_move_to(cr, COL_AUTH_X + 3, input_y);
     int secret_len = strlen(input_secret);
@@ -398,7 +434,7 @@ static void draw(void) {
         stars[i] = '\0';
         cairo_show_text(cr, stars);
     }
-    if (input_focus == 2) {
+    if (input_focus == 3) {
         cairo_text_extents_t ext;
         if (secret_len > 0) {
             char stars[32];
@@ -489,6 +525,7 @@ static void handle_click(int x, int y) {
             /* Load server values into input fields */
             snprintf(input_port, sizeof(input_port), "%d", servers[row].port);
             strncpy(input_id, servers[row].id, sizeof(input_id) - 1);
+            strncpy(input_user, servers[row].user, sizeof(input_user) - 1);
             memset(input_secret, 0, sizeof(input_secret));  /* Don't show old password */
             draw();
             return;
@@ -502,6 +539,7 @@ static void handle_click(int x, int y) {
             editing_server = -1;
             memset(input_port, 0, sizeof(input_port));
             memset(input_id, 0, sizeof(input_id));
+            memset(input_user, 0, sizeof(input_user));
             memset(input_secret, 0, sizeof(input_secret));
             draw();
             return;
@@ -522,9 +560,15 @@ static void handle_click(int x, int y) {
             draw();
             return;
         }
+        /* User field */
+        if (x >= COL_USER_X && x < COL_USER_X + COL_USER_W) {
+            input_focus = 2;
+            draw();
+            return;
+        }
         /* Secret field - at AUTH column */
         if (x >= COL_AUTH_X && x < COL_AUTH_X + COL_AUTH_W) {
-            input_focus = 2;
+            input_focus = 3;
             draw();
             return;
         }
@@ -540,7 +584,19 @@ static void handle_click(int x, int y) {
                 char cmd[64];
                 char resp[64];
 
-                /* Set password if changed */
+                /* Set ID if changed */
+                if (strlen(input_id) > 0 && strcmp(input_id, servers[editing_server].id) != 0) {
+                    snprintf(cmd, sizeof(cmd), "set id %s", input_id);
+                    control_cmd(srv_port, cmd, resp, sizeof(resp));
+                }
+
+                /* Set user if changed */
+                if (strcmp(input_user, servers[editing_server].user) != 0) {
+                    snprintf(cmd, sizeof(cmd), "set user %s", input_user);
+                    control_cmd(srv_port, cmd, resp, sizeof(resp));
+                }
+
+                /* Set password if entered */
                 if (strlen(input_secret) > 0) {
                     snprintf(cmd, sizeof(cmd), "set pass %s", input_secret);
                     control_cmd(srv_port, cmd, resp, sizeof(resp));
@@ -565,6 +621,7 @@ static void handle_click(int x, int y) {
             editing_server = -1;
             memset(input_port, 0, sizeof(input_port));
             memset(input_id, 0, sizeof(input_id));
+            memset(input_user, 0, sizeof(input_user));
             memset(input_secret, 0, sizeof(input_secret));
             draw();
         }
@@ -589,7 +646,7 @@ static void handle_key(XKeyEvent *ev) {
     }
 
     if (keysym == XK_Tab) {
-        input_focus = (input_focus + 1) % 3;
+        input_focus = (input_focus + 1) % 4;
         draw();
         return;
     }
@@ -608,6 +665,7 @@ static void handle_key(XKeyEvent *ev) {
         char *field = NULL;
         if (input_focus == 0) field = input_port;
         else if (input_focus == 1) field = input_id;
+        else if (input_focus == 2) field = input_user;
         else field = input_secret;
 
         int flen = strlen(field);
@@ -640,6 +698,19 @@ static void handle_key(XKeyEvent *ev) {
                 if (ilen < 12) {
                     input_id[ilen] = buf[0];
                     input_id[ilen + 1] = '\0';
+                    draw();
+                }
+            }
+        } else if (input_focus == 2) {
+            /* User: alphanumeric, max 12 chars */
+            if ((buf[0] >= 'a' && buf[0] <= 'z') ||
+                (buf[0] >= 'A' && buf[0] <= 'Z') ||
+                (buf[0] >= '0' && buf[0] <= '9') ||
+                buf[0] == '_' || buf[0] == '-') {
+                int ulen = strlen(input_user);
+                if (ulen < 12) {
+                    input_user[ulen] = buf[0];
+                    input_user[ulen + 1] = '\0';
                     draw();
                 }
             }

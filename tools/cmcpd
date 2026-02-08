@@ -515,6 +515,7 @@ def write_server_info():
         "id": SERVER_ID,
         "port": SERVER_PORT,
         "pid": os.getpid(),
+        "user": SERVER_USER if SERVER_USER else "",
         "auth": bool(SERVER_SECRET)  # Indicates if auth is required (secret NOT stored!)
     }
     with open(get_server_file(), 'w') as f:
@@ -564,13 +565,19 @@ def handle_control_command(cmd: str) -> str:
         what = parts[1].lower()
         value = parts[2] if len(parts) > 2 else ""
 
-        if what == 'pass' or what == 'password' or what == 'secret':
+        if what == 'id':
+            SERVER_ID = value
+            write_server_info()  # Update server info
+            return "OK:id set" if value else "OK:id cleared"
+
+        elif what == 'pass' or what == 'password' or what == 'secret':
             SERVER_SECRET = value
             write_server_info()  # Update auth status
             return "OK:password set" if value else "OK:password cleared"
 
         elif what == 'user' or what == 'username':
             SERVER_USER = value
+            write_server_info()  # Update server info
             return "OK:user set" if value else "OK:user cleared"
 
         else:
@@ -580,7 +587,7 @@ def handle_control_command(cmd: str) -> str:
         return f"OK:port={SERVER_PORT} id={SERVER_ID} auth={bool(SERVER_SECRET)}"
 
     else:
-        return "ERR:unknown command (exit, set pass <pw>, set user <user>, status)"
+        return "ERR:unknown command (exit, set id/pass/user <value>, status)"
 
 def control_socket_handler(sock):
     """Handle incoming connections on control socket."""
