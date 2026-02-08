@@ -7,6 +7,7 @@
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
 #include <X11/Xatom.h>
+#include <X11/cursorfont.h>
 #include "wm.h"
 #include "window.h"
 #include "ui.h"
@@ -119,6 +120,10 @@ int wm_become_wm(void) {
 
     /* Set the real error handler */
     XSetErrorHandler(on_x_error);
+
+    /* Set a nice cursor (arrow instead of X) */
+    Cursor cursor = XCreateFontCursor(display, XC_left_ptr);
+    XDefineCursor(display, root, cursor);
 
     printf("wm_become_wm() - Registered as window manager\n");
     return 0;
