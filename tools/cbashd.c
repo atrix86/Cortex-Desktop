@@ -169,20 +169,24 @@ static char* execute_command(const char *cmd) {
     char buf[1024];
     int total = 0;
 
-    while (fgets(buf, sizeof(buf), fp) && total < MAX_OUTPUT_LEN - 1024) {
+    /* Use position tracking instead of strcat for O(n) performance */
+    while (fgets(buf, sizeof(buf), fp)) {
         int len = strlen(buf);
-        if (total + len < MAX_OUTPUT_LEN - 1) {
-            strcat(output, buf);
-            total += len;
+        /* Check if there's room for this chunk */
+        if (total + len >= MAX_OUTPUT_LEN - 1) {
+            len = MAX_OUTPUT_LEN - 1 - total;
+            if (len <= 0) break;
         }
+        memcpy(output + total, buf, len);
+        total += len;
+        output[total] = '\0';
     }
 
     pclose(fp);
 
     /* Remove trailing newline */
-    int len = strlen(output);
-    if (len > 0 && output[len-1] == '\n') {
-        output[len-1] = '\0';
+    if (total > 0 && output[total-1] == '\n') {
+        output[total-1] = '\0';
     }
 
     return output;
