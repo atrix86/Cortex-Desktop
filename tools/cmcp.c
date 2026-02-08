@@ -45,10 +45,23 @@ static int server_count = 0;
 static int selected_server = -1;
 
 /* Input fields for new server */
-static char input_port[8] = "8081";
+static char input_port[8] = "";
 static char input_id[16] = "";
 static char input_secret[32] = "";
 static int input_focus = 0;  /* 0=port, 1=id, 2=secret */
+
+/* Column positions and widths */
+#define COL_PORT_X   18
+#define COL_PORT_W   47
+#define COL_ID_X     70
+#define COL_ID_W     70
+#define COL_PID_X    145
+#define COL_PID_W    50
+#define COL_AUTH_X   200
+#define COL_AUTH_W   75
+#define COL_STATUS_X 280
+#define COL_STATUS_W 45
+#define ROW_HEIGHT   18
 
 /* Button areas - all same size */
 static struct { int x, y, w, h; } btn_start = {20, 230, 80, 35};
@@ -253,38 +266,53 @@ static void draw(void) {
 
     int y = 70;
     for (int i = 0; i < server_count && i < 5; i++) {
-        /* Selection highlight */
+        int row_y = y - 12;
+
+        /* Draw field boxes for this row */
         if (i == selected_server) {
+            /* Selected row - highlighted boxes */
             cairo_set_source_rgb(cr, 0.2, 0.3, 0.4);
-            cairo_rectangle(cr, 15, y - 12, WINDOW_WIDTH - 30, 18);
+            cairo_rectangle(cr, COL_PORT_X, row_y, COL_PORT_W, ROW_HEIGHT);
+            cairo_rectangle(cr, COL_ID_X, row_y, COL_ID_W, ROW_HEIGHT);
+            cairo_rectangle(cr, COL_PID_X, row_y, COL_PID_W, ROW_HEIGHT);
+            cairo_rectangle(cr, COL_AUTH_X, row_y, COL_AUTH_W, ROW_HEIGHT);
+            cairo_rectangle(cr, COL_STATUS_X, row_y, COL_STATUS_W, ROW_HEIGHT);
             cairo_fill(cr);
         }
 
+        /* Box outlines */
+        cairo_set_source_rgb(cr, 0.3, 0.3, 0.3);
+        cairo_rectangle(cr, COL_PORT_X, row_y, COL_PORT_W, ROW_HEIGHT);
+        cairo_rectangle(cr, COL_ID_X, row_y, COL_ID_W, ROW_HEIGHT);
+        cairo_rectangle(cr, COL_PID_X, row_y, COL_PID_W, ROW_HEIGHT);
+        cairo_rectangle(cr, COL_AUTH_X, row_y, COL_AUTH_W, ROW_HEIGHT);
+        cairo_rectangle(cr, COL_STATUS_X, row_y, COL_STATUS_W, ROW_HEIGHT);
+        cairo_stroke(cr);
+
+        /* Text content */
         cairo_set_source_rgb(cr, 0.8, 0.8, 0.8);
 
         char buf[32];
         snprintf(buf, sizeof(buf), "%d", servers[i].port);
-        cairo_move_to(cr, 20, y);
+        cairo_move_to(cr, COL_PORT_X + 3, y);
         cairo_show_text(cr, buf);
 
-        cairo_move_to(cr, 80, y);
+        cairo_move_to(cr, COL_ID_X + 3, y);
         cairo_show_text(cr, servers[i].id);
 
         snprintf(buf, sizeof(buf), "%d", servers[i].pid);
-        cairo_move_to(cr, 160, y);
+        cairo_move_to(cr, COL_PID_X + 3, y);
         cairo_show_text(cr, buf);
 
         /* Auth status - show ***** if password set, empty if not */
         if (servers[i].auth) {
-            cairo_set_source_rgb(cr, 0.8, 0.8, 0.8);
-            cairo_move_to(cr, 200, y);
+            cairo_move_to(cr, COL_AUTH_X + 3, y);
             cairo_show_text(cr, "*****");
         }
-        /* No text shown when auth=0 */
 
         if (servers[i].active) {
             cairo_set_source_rgb(cr, 0.0, 0.8, 0.0);
-            cairo_move_to(cr, 280, y);
+            cairo_move_to(cr, COL_STATUS_X + 3, y);
             cairo_show_text(cr, "RUN");
         }
 
@@ -301,36 +329,65 @@ static void draw(void) {
     int input_y = 70 + server_count * 20;
     if (input_y < 90) input_y = 90;
     if (input_y > 170) input_y = 170;
+    int input_row_y = input_y - 12;
 
     cairo_select_font_face(cr, "Monospace", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
     cairo_set_font_size(cr, 11);
-    cairo_set_source_rgb(cr, 0.8, 0.8, 0.8);
 
-    /* PORT input - same position as PORT column */
-    cairo_move_to(cr, 20, input_y);
-    cairo_show_text(cr, strlen(input_port) > 0 ? input_port : "_");
+    /* Draw all input field boxes */
+    cairo_set_source_rgb(cr, 0.3, 0.3, 0.3);
+    cairo_rectangle(cr, COL_PORT_X, input_row_y, COL_PORT_W, ROW_HEIGHT);
+    cairo_rectangle(cr, COL_ID_X, input_row_y, COL_ID_W, ROW_HEIGHT);
+    cairo_rectangle(cr, COL_AUTH_X, input_row_y, COL_AUTH_W, ROW_HEIGHT);
+    cairo_stroke(cr);
+
+    /* Highlight focused field */
+    cairo_set_source_rgb(cr, 0.5, 0.5, 0.5);
     if (input_focus == 0) {
-        cairo_rectangle(cr, 18, input_y - 12, 55, 16);
-        cairo_stroke(cr);
+        cairo_rectangle(cr, COL_PORT_X, input_row_y, COL_PORT_W, ROW_HEIGHT);
+    } else if (input_focus == 1) {
+        cairo_rectangle(cr, COL_ID_X, input_row_y, COL_ID_W, ROW_HEIGHT);
+    } else {
+        cairo_rectangle(cr, COL_AUTH_X, input_row_y, COL_AUTH_W, ROW_HEIGHT);
+    }
+    cairo_stroke(cr);
+
+    /* PORT input with cursor */
+    cairo_set_source_rgb(cr, 0.8, 0.8, 0.8);
+    cairo_move_to(cr, COL_PORT_X + 3, input_y);
+    cairo_show_text(cr, input_port);
+    if (input_focus == 0) {
+        /* Draw cursor | after text */
+        cairo_text_extents_t ext;
+        cairo_text_extents(cr, input_port, &ext);
+        cairo_move_to(cr, COL_PORT_X + 3 + ext.x_advance, input_y);
+        cairo_show_text(cr, "|");
     }
 
-    /* ID input - same position as ID column */
-    cairo_move_to(cr, 80, input_y);
-    cairo_show_text(cr, strlen(input_id) > 0 ? input_id : "(auto)");
+    /* ID input with cursor */
+    cairo_move_to(cr, COL_ID_X + 3, input_y);
+    cairo_show_text(cr, input_id);
     if (input_focus == 1) {
-        cairo_rectangle(cr, 78, input_y - 12, 75, 16);
-        cairo_stroke(cr);
+        cairo_text_extents_t ext;
+        cairo_text_extents(cr, input_id, &ext);
+        cairo_move_to(cr, COL_ID_X + 3 + ext.x_advance, input_y);
+        cairo_show_text(cr, "|");
     }
 
-    /* SECRET input - at AUTH column position */
-    cairo_move_to(cr, 200, input_y);
+    /* SECRET input with cursor */
+    cairo_move_to(cr, COL_AUTH_X + 3, input_y);
     if (strlen(input_secret) > 0) {
         cairo_show_text(cr, "*****");
     }
-    /* Empty when no secret */
     if (input_focus == 2) {
-        cairo_rectangle(cr, 198, input_y - 12, 75, 16);
-        cairo_stroke(cr);
+        cairo_text_extents_t ext;
+        if (strlen(input_secret) > 0) {
+            cairo_text_extents(cr, "*****", &ext);
+        } else {
+            ext.x_advance = 0;
+        }
+        cairo_move_to(cr, COL_AUTH_X + 3 + ext.x_advance, input_y);
+        cairo_show_text(cr, "|");
     }
 
     /* Bottom buttons - all same size */
@@ -396,31 +453,34 @@ static int get_input_y(void) {
 /* Handle click */
 static void handle_click(int x, int y) {
     int input_y = get_input_y();
+    int input_row_y = input_y - 12;
 
-    /* Check server list clicks */
-    if (x >= 15 && x <= WINDOW_WIDTH - 15 && y >= 55 && y < 55 + server_count * 20) {
-        selected_server = (y - 55) / 20;
-        if (selected_server >= server_count) selected_server = -1;
-        draw();
-        return;
+    /* Check server list clicks - any column selects whole row */
+    if (y >= 58 && y < 58 + server_count * 20) {
+        int row = (y - 58) / 20;
+        if (row >= 0 && row < server_count) {
+            selected_server = row;
+            draw();
+            return;
+        }
     }
 
-    /* Input row clicks - check if in input row area */
-    if (y >= input_y - 15 && y <= input_y + 5) {
+    /* Input row clicks */
+    if (y >= input_row_y && y <= input_row_y + ROW_HEIGHT) {
         /* Port field */
-        if (x >= 18 && x < 75) {
+        if (x >= COL_PORT_X && x < COL_PORT_X + COL_PORT_W) {
             input_focus = 0;
             draw();
             return;
         }
         /* ID field */
-        if (x >= 78 && x < 155) {
+        if (x >= COL_ID_X && x < COL_ID_X + COL_ID_W) {
             input_focus = 1;
             draw();
             return;
         }
         /* Secret field - at AUTH column */
-        if (x >= 198 && x < 275) {
+        if (x >= COL_AUTH_X && x < COL_AUTH_X + COL_AUTH_W) {
             input_focus = 2;
             draw();
             return;
