@@ -64,6 +64,16 @@ make
 ./cortex-wm
 ```
 
+## Dokumentation
+
+Vollständige Dokumentation findest du im **[doku/](doku/)** Ordner:
+
+- **[doku/INDEX.md](doku/INDEX.md)** - Dokumentationsübersicht (Start hier!)
+- **[doku/ARCHITEKTUR.md](doku/ARCHITEKTUR.md)** - Detaillierte Systemarchitektur
+- **[doku/API-REFERENCE.md](doku/API-REFERENCE.md)** - IPC-Kommando-Referenz
+- **[doku/TOOLS.md](doku/TOOLS.md)** - MCP-Tools Handbuch
+- **[doku/ENTWICKLUNG.md](doku/ENTWICKLUNG.md)** - Development Guide
+
 ## Referenzen
 
 - **TinyWM**: Minimaler WM, aber OHNE Fokus-Management

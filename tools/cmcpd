@@ -120,6 +120,26 @@ def run_bash(command: str) -> dict:
         return {"success": False, "error": str(e)}
 
 
+def read_file(path: str) -> dict:
+    """Read file contents."""
+    try:
+        with open(path, 'r') as f:
+            content = f.read()
+        return {"success": True, "content": content}
+    except Exception as e:
+        return {"success": False, "error": str(e)}
+
+
+def write_file(path: str, content: str) -> dict:
+    """Write content to file (overwrites existing)."""
+    try:
+        with open(path, 'w') as f:
+            f.write(content)
+        return {"success": True, "message": f"File written: {path} ({len(content)} bytes)"}
+    except Exception as e:
+        return {"success": False, "error": str(e)}
+
+
 # ============================================================
 # Shared Terminal Functions
 # ============================================================
@@ -276,6 +296,21 @@ TOOLS = {
             "command": {"type": "string", "description": "Bash command to execute"}
         },
         "handler": run_bash
+    },
+    "read_file": {
+        "description": "Read contents of a file",
+        "parameters": {
+            "path": {"type": "string", "description": "Path to file"}
+        },
+        "handler": read_file
+    },
+    "write_file": {
+        "description": "Write content to a file (overwrites existing)",
+        "parameters": {
+            "path": {"type": "string", "description": "Path to file"},
+            "content": {"type": "string", "description": "Content to write"}
+        },
+        "handler": write_file
     },
     "shared_open": {
         "description": "Open a shared terminal where you can interact with console programs (vim, python, htop, etc.)",
