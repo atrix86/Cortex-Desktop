@@ -120,26 +120,6 @@ def run_bash(command: str) -> dict:
         return {"success": False, "error": str(e)}
 
 
-def read_file(path: str) -> dict:
-    """Read file contents."""
-    try:
-        with open(path, 'r') as f:
-            content = f.read()
-        return {"success": True, "content": content}
-    except Exception as e:
-        return {"success": False, "error": str(e)}
-
-
-def write_file(path: str, content: str) -> dict:
-    """Write content to file (overwrites existing)."""
-    try:
-        with open(path, 'w') as f:
-            f.write(content)
-        return {"success": True, "message": f"File written: {path} ({len(content)} bytes)"}
-    except Exception as e:
-        return {"success": False, "error": str(e)}
-
-
 # ============================================================
 # Shared Terminal Functions
 # ============================================================
@@ -296,21 +276,6 @@ TOOLS = {
             "command": {"type": "string", "description": "Bash command to execute"}
         },
         "handler": run_bash
-    },
-    "read_file": {
-        "description": "Read contents of a file",
-        "parameters": {
-            "path": {"type": "string", "description": "Path to file"}
-        },
-        "handler": read_file
-    },
-    "write_file": {
-        "description": "Write content to a file (overwrites existing)",
-        "parameters": {
-            "path": {"type": "string", "description": "Path to file"},
-            "content": {"type": "string", "description": "Content to write"}
-        },
-        "handler": write_file
     },
     "shared_open": {
         "description": "Open a shared terminal where you can interact with console programs (vim, python, htop, etc.)",
@@ -610,7 +575,7 @@ def remove_control_socket():
 
 def handle_control_command(cmd: str) -> str:
     """Handle a control command from the Unix socket."""
-    global SERVER_ID, SERVER_SECRET, SERVER_USER
+    global SERVER_SECRET, SERVER_USER
 
     cmd = cmd.strip()
     parts = cmd.split(' ', 2)
@@ -705,17 +670,11 @@ def main():
     # Start control socket
     CONTROL_SOCKET = start_control_socket()
 
-    # Start HTTP server FIRST (can fail with "Address already in use")
-    try:
-        server = HTTPServer((args.host, args.port), MCPHandler)
-    except OSError as e:
-        print(f"Failed to start server: {e}")
-        remove_control_socket()
-        sys.exit(1)
-
-    # Write server info AFTER successful bind
+    # Write server info
     write_server_info()
 
+    # Start HTTP server
+    server = HTTPServer((args.host, args.port), MCPHandler)
     print(f"Cortex MCP Daemon started")
     print(f"  ID:      {SERVER_ID}")
     print(f"  Port:    {SERVER_PORT}")
