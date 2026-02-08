@@ -50,9 +50,10 @@ static char input_id[16] = "";
 static char input_secret[32] = "";
 static int input_focus = 0;  /* 0=port, 1=id, 2=secret */
 
-/* Button areas */
-static struct { int x, y, w, h; } btn_stop = {20, 230, 100, 35};
-static struct { int x, y, w, h; } btn_close = {260, 230, 70, 35};
+/* Button areas - all same size */
+static struct { int x, y, w, h; } btn_start = {20, 230, 80, 35};
+static struct { int x, y, w, h; } btn_stop = {110, 230, 80, 35};
+static struct { int x, y, w, h; } btn_close = {250, 230, 80, 35};
 
 /* Scan for active servers */
 static void scan_servers(void) {
@@ -332,53 +333,46 @@ static void draw(void) {
         cairo_stroke(cr);
     }
 
-    /* Start text - where STATUS column is */
-    cairo_set_source_rgb(cr, 0.0, 0.8, 0.0);
-    cairo_move_to(cr, 270, input_y);
-    cairo_show_text(cr, "[START]");
-
-    /* Bottom buttons */
+    /* Bottom buttons - all same size */
+    cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
     cairo_set_font_size(cr, 11);
 
-    /* Stop button - show selected server port */
+    /* Start button */
+    cairo_set_source_rgb(cr, 0.0, 0.4, 0.0);
+    cairo_rectangle(cr, 20, 230, 80, 35);
+    cairo_fill(cr);
+    cairo_set_source_rgb(cr, 0.0, 0.8, 0.0);
+    cairo_rectangle(cr, 20, 230, 80, 35);
+    cairo_stroke(cr);
+    cairo_set_source_rgb(cr, 1.0, 1.0, 1.0);
+    cairo_move_to(cr, 40, 252);
+    cairo_show_text(cr, "Start");
+
+    /* Stop button */
     int can_stop = (selected_server >= 0 && selected_server < server_count);
     if (can_stop) {
         cairo_set_source_rgb(cr, 0.5, 0.0, 0.0);
     } else {
-        cairo_set_source_rgb(cr, 0.15, 0.15, 0.15);
+        cairo_set_source_rgb(cr, 0.2, 0.2, 0.2);
     }
-    cairo_rectangle(cr, btn_stop.x, btn_stop.y, btn_stop.w, btn_stop.h);
+    cairo_rectangle(cr, 110, 230, 80, 35);
     cairo_fill(cr);
-    cairo_set_source_rgb(cr, can_stop ? 0.8 : 0.3, 0.0, 0.0);
-    cairo_rectangle(cr, btn_stop.x, btn_stop.y, btn_stop.w, btn_stop.h);
+    cairo_set_source_rgb(cr, can_stop ? 0.8 : 0.4, 0.0, 0.0);
+    cairo_rectangle(cr, 110, 230, 80, 35);
     cairo_stroke(cr);
-
-    /* Stop button text - show port if selected */
-    if (can_stop) {
-        cairo_set_source_rgb(cr, 1.0, 1.0, 1.0);
-        char stop_label[32];
-        snprintf(stop_label, sizeof(stop_label), "Stop :%d", servers[selected_server].port);
-        cairo_move_to(cr, btn_stop.x + 8, btn_stop.y + 22);
-        cairo_show_text(cr, stop_label);
-    } else {
-        cairo_set_source_rgb(cr, 0.4, 0.4, 0.4);
-        cairo_move_to(cr, btn_stop.x + 10, btn_stop.y + 16);
-        cairo_show_text(cr, "Stop");
-        cairo_set_font_size(cr, 8);
-        cairo_move_to(cr, btn_stop.x + 5, btn_stop.y + 28);
-        cairo_show_text(cr, "(click server)");
-        cairo_set_font_size(cr, 11);
-    }
+    cairo_set_source_rgb(cr, can_stop ? 1.0 : 0.5, can_stop ? 1.0 : 0.5, can_stop ? 1.0 : 0.5);
+    cairo_move_to(cr, 132, 252);
+    cairo_show_text(cr, "Stop");
 
     /* Close button */
     cairo_set_source_rgb(cr, 0.25, 0.25, 0.25);
-    cairo_rectangle(cr, btn_close.x, btn_close.y, btn_close.w, btn_close.h);
+    cairo_rectangle(cr, 250, 230, 80, 35);
     cairo_fill(cr);
     cairo_set_source_rgb(cr, 0.5, 0.5, 0.5);
-    cairo_rectangle(cr, btn_close.x, btn_close.y, btn_close.w, btn_close.h);
+    cairo_rectangle(cr, 250, 230, 80, 35);
     cairo_stroke(cr);
     cairo_set_source_rgb(cr, 0.9, 0.9, 0.9);
-    cairo_move_to(cr, btn_close.x + 12, btn_close.y + 22);
+    cairo_move_to(cr, 270, 252);
     cairo_show_text(cr, "Close");
 
     cairo_destroy(cr);
@@ -426,21 +420,22 @@ static void handle_click(int x, int y) {
             return;
         }
         /* Secret field */
-        if (x >= 158 && x < 245) {
+        if (x >= 158 && x < 260) {
             input_focus = 2;
             draw();
             return;
         }
-        /* Start button */
-        if (x >= 265 && x < 330) {
-            int port = atoi(input_port);
-            if (port > 0 && port < 65536) {
-                start_daemon(port, input_id, input_secret);
-                memset(input_secret, 0, sizeof(input_secret));
-                draw();
-            }
-            return;
+    }
+
+    /* Start button */
+    if (in_rect(x, y, btn_start.x, btn_start.y, btn_start.w, btn_start.h)) {
+        int port = atoi(input_port);
+        if (port > 0 && port < 65536) {
+            start_daemon(port, input_id, input_secret);
+            memset(input_secret, 0, sizeof(input_secret));
+            draw();
         }
+        return;
     }
 
     /* Stop button */
