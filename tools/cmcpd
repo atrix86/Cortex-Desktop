@@ -11,11 +11,13 @@ Default: http://0.0.0.0:8081, random ID
 
 import argparse
 import base64
+import hashlib
 import json
 import os
 import random
 import signal
 import socket
+import ssl
 import string
 import subprocess
 import sys
@@ -32,9 +34,36 @@ SERVERS_DIR = "/tmp/cmcpd-servers"
 # Server instance info (set in main)
 SERVER_ID = ""
 SERVER_PORT = 0
-SERVER_SECRET = ""  # Password for authentication (set via control socket)
+SERVER_SECRET_HASH = ""  # SHA256 hash of password (set via control socket)
 SERVER_USER = ""    # Username for authentication (set via control socket)
 CONTROL_SOCKET = None  # Unix socket path
+CERT_FILE = "/tmp/cmcpd-cert.pem"
+KEY_FILE = "/tmp/cmcpd-key.pem"
+
+
+def hash_password(password: str) -> str:
+    """Hash password with SHA256."""
+    return hashlib.sha256(password.encode()).hexdigest()
+
+
+def verify_password(password: str, password_hash: str) -> bool:
+    """Verify password against hash."""
+    return hash_password(password) == password_hash
+
+
+def generate_self_signed_cert():
+    """Generate self-signed certificate if not exists."""
+    if os.path.exists(CERT_FILE) and os.path.exists(KEY_FILE):
+        return
+
+    # Generate using openssl
+    subprocess.run([
+        "openssl", "req", "-x509", "-newkey", "rsa:2048",
+        "-keyout", KEY_FILE, "-out", CERT_FILE,
+        "-days", "365", "-nodes",
+        "-subj", "/CN=localhost"
+    ], capture_output=True, check=True)
+    os.chmod(KEY_FILE, 0o600)
 
 # ============================================================
 # IPC Bridge
@@ -429,8 +458,10 @@ class MCPHandler(BaseHTTPRequestHandler):
         - Basic Auth: Authorization: Basic base64(user:password)
         - Bearer token: Authorization: Bearer {secret}
         - Custom header: X-MCP-Secret: {secret}
+
+        Password is verified against stored hash (never stored in plaintext).
         """
-        if not SERVER_SECRET:
+        if not SERVER_SECRET_HASH:
             return True  # No auth required
 
         auth = self.headers.get('Authorization', '')
@@ -443,23 +474,23 @@ class MCPHandler(BaseHTTPRequestHandler):
                     user, password = decoded.split(':', 1)
                     # If username is set, check both user and password
                     if SERVER_USER:
-                        if user == SERVER_USER and password == SERVER_SECRET:
+                        if user == SERVER_USER and verify_password(password, SERVER_SECRET_HASH):
                             return True
                     else:
                         # No username required, just check password
-                        if password == SERVER_SECRET:
+                        if verify_password(password, SERVER_SECRET_HASH):
                             return True
             except Exception:
                 pass
 
         # Check Bearer token: Authorization: Bearer {secret}
         elif auth.startswith('Bearer '):
-            if auth[7:] == SERVER_SECRET:
+            if verify_password(auth[7:], SERVER_SECRET_HASH):
                 return True
 
         # Also check X-MCP-Secret header
         secret_header = self.headers.get('X-MCP-Secret', '')
-        if secret_header == SERVER_SECRET:
+        if secret_header and verify_password(secret_header, SERVER_SECRET_HASH):
             return True
 
         return False
@@ -498,7 +529,7 @@ class MCPHandler(BaseHTTPRequestHandler):
                 "server": "cmcpd",
                 "id": SERVER_ID,
                 "port": SERVER_PORT,
-                "auth_required": bool(SERVER_SECRET)
+                "auth_required": bool(SERVER_SECRET_HASH)
             })
             return
 
@@ -576,7 +607,8 @@ def write_server_info():
         "port": SERVER_PORT,
         "pid": os.getpid(),
         "user": SERVER_USER if SERVER_USER else "",
-        "auth": bool(SERVER_SECRET)  # Indicates if auth is required (secret NOT stored!)
+        "auth": bool(SERVER_SECRET_HASH),  # Indicates if auth is required (hash NOT stored!)
+        "https": True  # Always HTTPS
     }
     with open(get_server_file(), 'w') as f:
         json.dump(info, f)
@@ -610,7 +642,7 @@ def remove_control_socket():
 
 def handle_control_command(cmd: str) -> str:
     """Handle a control command from the Unix socket."""
-    global SERVER_SECRET, SERVER_USER
+    global SERVER_SECRET_HASH, SERVER_USER, SERVER_ID
 
     cmd = cmd.strip()
     parts = cmd.split(' ', 2)
@@ -631,9 +663,10 @@ def handle_control_command(cmd: str) -> str:
             return "OK:id set" if value else "OK:id cleared"
 
         elif what == 'pass' or what == 'password' or what == 'secret':
-            SERVER_SECRET = value
+            # Store password as hash, never plaintext
+            SERVER_SECRET_HASH = hash_password(value) if value else ""
             write_server_info()  # Update auth status
-            return "OK:password set" if value else "OK:password cleared"
+            return "OK:password set (hashed)" if value else "OK:password cleared"
 
         elif what == 'user' or what == 'username':
             SERVER_USER = value
@@ -644,7 +677,7 @@ def handle_control_command(cmd: str) -> str:
             return "ERR:unknown setting"
 
     elif command == 'status':
-        return f"OK:port={SERVER_PORT} id={SERVER_ID} auth={bool(SERVER_SECRET)}"
+        return f"OK:port={SERVER_PORT} id={SERVER_ID} auth={bool(SERVER_SECRET_HASH)}"
 
     else:
         return "ERR:unknown command (exit, set id/pass/user <value>, status)"
@@ -685,7 +718,7 @@ def start_control_socket():
 
 
 def main():
-    global SERVER_ID, SERVER_PORT, SERVER_SECRET, CONTROL_SOCKET
+    global SERVER_ID, SERVER_PORT, SERVER_SECRET_HASH, CONTROL_SOCKET
 
     parser = argparse.ArgumentParser(description='Cortex MCP Daemon')
     parser.add_argument('--port', type=int, default=8081, help='Port to listen on')
@@ -696,7 +729,10 @@ def main():
     # Set global server info
     SERVER_PORT = args.port
     SERVER_ID = args.id if args.id else generate_id()
-    SERVER_SECRET = ""  # Set via control socket
+    SERVER_SECRET_HASH = ""  # Set via control socket (stored as hash)
+
+    # Generate self-signed certificate for HTTPS
+    generate_self_signed_cert()
 
     # Setup signal handlers
     signal.signal(signal.SIGINT, signal_handler)
@@ -708,15 +744,22 @@ def main():
     # Write server info
     write_server_info()
 
-    # Start HTTP server
+    # Start HTTPS server
     server = HTTPServer((args.host, args.port), MCPHandler)
-    print(f"Cortex MCP Daemon started")
+
+    # Wrap with SSL
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(CERT_FILE, KEY_FILE)
+    server.socket = context.wrap_socket(server.socket, server_side=True)
+
+    print(f"Cortex MCP Daemon started (HTTPS)")
     print(f"  ID:      {SERVER_ID}")
     print(f"  Port:    {SERVER_PORT}")
     print(f"  PID:     {os.getpid()}")
     print(f"  Control: {get_control_socket_path()}")
-    print(f"  URL:     http://{args.host}:{args.port}")
-    print(f"HTTP Endpoints:")
+    print(f"  URL:     https://{args.host}:{args.port}")
+    print(f"  Cert:    {CERT_FILE}")
+    print(f"HTTPS Endpoints:")
     print(f"  GET  /health      - Health check (public)")
     print(f"  GET  /tools       - List tools")
     print(f"  GET  /windows     - List windows")
@@ -724,7 +767,7 @@ def main():
     print(f"  POST /call/<tool> - Direct tool call")
     print(f"Control Socket Commands:")
     print(f"  exit              - Shutdown server")
-    print(f"  set pass <pw>     - Set password")
+    print(f"  set pass <pw>     - Set password (hashed)")
     print(f"  set user <user>   - Set username")
     print(f"  status            - Show status")
     print()
