@@ -10,6 +10,7 @@ Default: http://0.0.0.0:8081, random ID
 """
 
 import argparse
+import base64
 import json
 import os
 import random
@@ -387,19 +388,43 @@ class MCPHandler(BaseHTTPRequestHandler):
         print(f"[HTTP] {args[0]}")
 
     def check_auth(self) -> bool:
-        """Check authentication if secret is configured."""
+        """Check authentication if secret is configured.
+
+        Supports:
+        - Basic Auth: Authorization: Basic base64(user:password)
+        - Bearer token: Authorization: Bearer {secret}
+        - Custom header: X-MCP-Secret: {secret}
+        """
         if not SERVER_SECRET:
             return True  # No auth required
 
-        # Check Authorization header: "Bearer {secret}" or "{secret}"
         auth = self.headers.get('Authorization', '')
-        if auth.startswith('Bearer '):
-            auth = auth[7:]
+
+        # Check Basic Auth: base64(user:password)
+        if auth.startswith('Basic '):
+            try:
+                decoded = base64.b64decode(auth[6:]).decode('utf-8')
+                if ':' in decoded:
+                    user, password = decoded.split(':', 1)
+                    # If username is set, check both user and password
+                    if SERVER_USER:
+                        if user == SERVER_USER and password == SERVER_SECRET:
+                            return True
+                    else:
+                        # No username required, just check password
+                        if password == SERVER_SECRET:
+                            return True
+            except Exception:
+                pass
+
+        # Check Bearer token: Authorization: Bearer {secret}
+        elif auth.startswith('Bearer '):
+            if auth[7:] == SERVER_SECRET:
+                return True
 
         # Also check X-MCP-Secret header
         secret_header = self.headers.get('X-MCP-Secret', '')
-
-        if auth == SERVER_SECRET or secret_header == SERVER_SECRET:
+        if secret_header == SERVER_SECRET:
             return True
 
         return False
@@ -408,9 +433,9 @@ class MCPHandler(BaseHTTPRequestHandler):
         """Send 401 Unauthorized response."""
         self.send_response(401)
         self.send_header('Content-Type', 'application/json')
-        self.send_header('WWW-Authenticate', 'Bearer')
+        self.send_header('WWW-Authenticate', 'Basic realm="MCP Server"')
         self.end_headers()
-        self.wfile.write(b'{"error": "Unauthorized - secret required"}')
+        self.wfile.write(b'{"error": "Unauthorized - authentication required"}')
 
     def send_json(self, data: dict, status: int = 200):
         body = json.dumps(data).encode('utf-8')
