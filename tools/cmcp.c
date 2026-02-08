@@ -65,9 +65,12 @@ static int input_focus = 0;  /* 0=port, 1=id, 2=secret */
 #define ROW_HEIGHT   18
 
 /* Button areas - all same size */
-static struct { int x, y, w, h; } btn_start = {20, 230, 80, 35};
+static struct { int x, y, w, h; } btn_apply = {20, 230, 80, 35};
 static struct { int x, y, w, h; } btn_stop = {110, 230, 80, 35};
 static struct { int x, y, w, h; } btn_close = {250, 230, 80, 35};
+
+/* Track if editing existing server */
+static int editing_server = -1;  /* -1 = new, >= 0 = index of server being edited */
 
 /* Scan for active servers */
 static void scan_servers(void) {
@@ -406,7 +409,7 @@ static void draw(void) {
     cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
     cairo_set_font_size(cr, 11);
 
-    /* Start button */
+    /* Apply button */
     cairo_set_source_rgb(cr, 0.0, 0.4, 0.0);
     cairo_rectangle(cr, 20, 230, 80, 35);
     cairo_fill(cr);
@@ -414,8 +417,8 @@ static void draw(void) {
     cairo_rectangle(cr, 20, 230, 80, 35);
     cairo_stroke(cr);
     cairo_set_source_rgb(cr, 1.0, 1.0, 1.0);
-    cairo_move_to(cr, 40, 252);
-    cairo_show_text(cr, "Start");
+    cairo_move_to(cr, 35, 252);
+    cairo_show_text(cr, "Apply");
 
     /* Stop button */
     int can_stop = (selected_server >= 0 && selected_server < server_count);
@@ -472,6 +475,24 @@ static void handle_click(int x, int y) {
         int row = (y - 58) / 20;
         if (row >= 0 && row < server_count) {
             selected_server = row;
+            editing_server = row;
+            /* Load server values into input fields */
+            snprintf(input_port, sizeof(input_port), "%d", servers[row].port);
+            strncpy(input_id, servers[row].id, sizeof(input_id) - 1);
+            memset(input_secret, 0, sizeof(input_secret));  /* Don't show old password */
+            draw();
+            return;
+        }
+    }
+
+    /* Click outside server list and input row - deselect and clear for new */
+    if (y < 58 || y > input_row_y + ROW_HEIGHT) {
+        if (y < 230) {  /* Above buttons */
+            selected_server = -1;
+            editing_server = -1;
+            memset(input_port, 0, sizeof(input_port));
+            memset(input_id, 0, sizeof(input_id));
+            memset(input_secret, 0, sizeof(input_secret));
             draw();
             return;
         }
@@ -499,12 +520,29 @@ static void handle_click(int x, int y) {
         }
     }
 
-    /* Start button */
-    if (in_rect(x, y, btn_start.x, btn_start.y, btn_start.w, btn_start.h)) {
+    /* Apply button */
+    if (in_rect(x, y, btn_apply.x, btn_apply.y, btn_apply.w, btn_apply.h)) {
         int port = atoi(input_port);
         if (port > 0 && port < 65536) {
-            start_daemon(port, input_id, input_secret);
-            memset(input_secret, 0, sizeof(input_secret));
+            if (editing_server >= 0 && editing_server < server_count) {
+                /* Editing existing server - send set commands */
+                int srv_port = servers[editing_server].port;
+                char cmd[64];
+                char resp[64];
+
+                /* Set password if changed */
+                if (strlen(input_secret) > 0) {
+                    snprintf(cmd, sizeof(cmd), "set pass %s", input_secret);
+                    control_cmd(srv_port, cmd, resp, sizeof(resp));
+                }
+
+                memset(input_secret, 0, sizeof(input_secret));
+                scan_servers();
+            } else {
+                /* New server - start it */
+                start_daemon(port, input_id, input_secret);
+                memset(input_secret, 0, sizeof(input_secret));
+            }
             draw();
         }
         return;
@@ -514,6 +552,10 @@ static void handle_click(int x, int y) {
     if (in_rect(x, y, btn_stop.x, btn_stop.y, btn_stop.w, btn_stop.h)) {
         if (selected_server >= 0) {
             stop_daemon(selected_server);
+            editing_server = -1;
+            memset(input_port, 0, sizeof(input_port));
+            memset(input_id, 0, sizeof(input_id));
+            memset(input_secret, 0, sizeof(input_secret));
             draw();
         }
         return;
