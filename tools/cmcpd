@@ -14,9 +14,11 @@ import json
 import os
 import random
 import signal
+import socket
 import string
 import subprocess
 import sys
+import threading
 from http.server import HTTPServer, BaseHTTPRequestHandler
 from typing import Any
 
@@ -29,7 +31,9 @@ SERVERS_DIR = "/tmp/cmcpd-servers"
 # Server instance info (set in main)
 SERVER_ID = ""
 SERVER_PORT = 0
-SERVER_SECRET = ""  # Optional password for authentication
+SERVER_SECRET = ""  # Password for authentication (set via control socket)
+SERVER_USER = ""    # Username for authentication (set via control socket)
+CONTROL_SOCKET = None  # Unix socket path
 
 # ============================================================
 # IPC Bridge
@@ -450,11 +454,6 @@ class MCPHandler(BaseHTTPRequestHandler):
             self.send_json(list_windows())
         elif self.path == '/focused':
             self.send_json(get_focused())
-        elif self.path == '/exit':
-            self.send_json({"status": "ok", "message": "Server shutting down"})
-            # Schedule shutdown after response is sent
-            import threading
-            threading.Timer(0.5, lambda: os.kill(os.getpid(), signal.SIGTERM)).start()
         else:
             self.send_json({"error": "Not found"}, 404)
 
@@ -530,55 +529,144 @@ def remove_server_info():
 def signal_handler(sig, frame):
     print("\nShutting down...")
     remove_server_info()
+    remove_control_socket()
     sys.exit(0)
 
 
+# ============================================================
+# Control Socket (Unix Domain Socket)
+# ============================================================
+
+def get_control_socket_path():
+    """Get path to control socket."""
+    return f"/tmp/cmcpd-{SERVER_PORT}.sock"
+
+def remove_control_socket():
+    """Remove control socket file."""
+    sock_path = get_control_socket_path()
+    if os.path.exists(sock_path):
+        os.remove(sock_path)
+
+def handle_control_command(cmd: str) -> str:
+    """Handle a control command from the Unix socket."""
+    global SERVER_SECRET, SERVER_USER
+
+    cmd = cmd.strip()
+    parts = cmd.split(' ', 2)
+    command = parts[0].lower()
+
+    if command == 'exit':
+        # Schedule shutdown
+        threading.Timer(0.1, lambda: os.kill(os.getpid(), signal.SIGTERM)).start()
+        return "OK:shutting down"
+
+    elif command == 'set' and len(parts) >= 2:
+        what = parts[1].lower()
+        value = parts[2] if len(parts) > 2 else ""
+
+        if what == 'pass' or what == 'password' or what == 'secret':
+            SERVER_SECRET = value
+            write_server_info()  # Update auth status
+            return "OK:password set" if value else "OK:password cleared"
+
+        elif what == 'user' or what == 'username':
+            SERVER_USER = value
+            return "OK:user set" if value else "OK:user cleared"
+
+        else:
+            return "ERR:unknown setting"
+
+    elif command == 'status':
+        return f"OK:port={SERVER_PORT} id={SERVER_ID} auth={bool(SERVER_SECRET)}"
+
+    else:
+        return "ERR:unknown command (exit, set pass <pw>, set user <user>, status)"
+
+def control_socket_handler(sock):
+    """Handle incoming connections on control socket."""
+    while True:
+        try:
+            conn, addr = sock.accept()
+            data = conn.recv(1024).decode('utf-8')
+            if data:
+                response = handle_control_command(data)
+                conn.send(response.encode('utf-8'))
+            conn.close()
+        except Exception as e:
+            if 'closed' not in str(e).lower():
+                print(f"[Control] Error: {e}")
+            break
+
+def start_control_socket():
+    """Start the Unix domain socket for control commands."""
+    sock_path = get_control_socket_path()
+
+    # Remove existing socket
+    if os.path.exists(sock_path):
+        os.remove(sock_path)
+
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    sock.bind(sock_path)
+    os.chmod(sock_path, 0o600)  # Only owner can access
+    sock.listen(1)
+
+    # Start handler thread
+    thread = threading.Thread(target=control_socket_handler, args=(sock,), daemon=True)
+    thread.start()
+
+    return sock
+
+
 def main():
-    global SERVER_ID, SERVER_PORT, SERVER_SECRET
+    global SERVER_ID, SERVER_PORT, SERVER_SECRET, CONTROL_SOCKET
 
     parser = argparse.ArgumentParser(description='Cortex MCP Daemon')
     parser.add_argument('--port', type=int, default=8081, help='Port to listen on')
     parser.add_argument('--host', default='0.0.0.0', help='Host to bind to')
     parser.add_argument('--id', default=None, help='Server ID (random if not specified)')
-    parser.add_argument('--secret', default='', help='Secret/password for authentication (optional)')
     args = parser.parse_args()
 
     # Set global server info
     SERVER_PORT = args.port
     SERVER_ID = args.id if args.id else generate_id()
-    SERVER_SECRET = args.secret
+    SERVER_SECRET = ""  # Set via control socket
 
     # Setup signal handlers
     signal.signal(signal.SIGINT, signal_handler)
     signal.signal(signal.SIGTERM, signal_handler)
 
+    # Start control socket
+    CONTROL_SOCKET = start_control_socket()
+
     # Write server info
     write_server_info()
 
-    # Start server
+    # Start HTTP server
     server = HTTPServer((args.host, args.port), MCPHandler)
     print(f"Cortex MCP Daemon started")
-    print(f"  ID:   {SERVER_ID}")
-    print(f"  Port: {SERVER_PORT}")
-    print(f"  PID:  {os.getpid()}")
-    print(f"  Auth: {'ENABLED (secret required)' if SERVER_SECRET else 'DISABLED (open access)'}")
-    print(f"  URL:  http://{args.host}:{args.port}")
-    print(f"Endpoints:")
+    print(f"  ID:      {SERVER_ID}")
+    print(f"  Port:    {SERVER_PORT}")
+    print(f"  PID:     {os.getpid()}")
+    print(f"  Control: {get_control_socket_path()}")
+    print(f"  URL:     http://{args.host}:{args.port}")
+    print(f"HTTP Endpoints:")
     print(f"  GET  /health      - Health check (public)")
-    print(f"  GET  /exit        - Shutdown server (auth required)")
     print(f"  GET  /tools       - List tools")
     print(f"  GET  /windows     - List windows")
-    print(f"  GET  /focused     - Get focused window")
     print(f"  POST /mcp         - MCP JSON-RPC")
     print(f"  POST /call/<tool> - Direct tool call")
-    if SERVER_SECRET:
-        print(f"Auth header: 'Authorization: Bearer <secret>' or 'X-MCP-Secret: <secret>'")
+    print(f"Control Socket Commands:")
+    print(f"  exit              - Shutdown server")
+    print(f"  set pass <pw>     - Set password")
+    print(f"  set user <user>   - Set username")
+    print(f"  status            - Show status")
     print()
 
     try:
         server.serve_forever()
     finally:
         remove_server_info()
+        remove_control_socket()
 
 
 if __name__ == "__main__":

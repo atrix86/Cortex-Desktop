@@ -10,6 +10,7 @@
 #include <dirent.h>
 #include <sys/stat.h>
 #include <sys/socket.h>
+#include <sys/un.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #include <X11/Xlib.h>
@@ -133,6 +134,36 @@ static void scan_servers(void) {
     closedir(dir);
 }
 
+/* Send command to control socket */
+static int control_cmd(int port, const char *cmd, char *response, size_t resp_size) {
+    char sock_path[64];
+    snprintf(sock_path, sizeof(sock_path), "/tmp/cmcpd-%d.sock", port);
+
+    int sock = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (sock < 0) return -1;
+
+    struct sockaddr_un addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sun_family = AF_UNIX;
+    strncpy(addr.sun_path, sock_path, sizeof(addr.sun_path) - 1);
+
+    if (connect(sock, (struct sockaddr*)&addr, sizeof(addr)) < 0) {
+        close(sock);
+        return -1;
+    }
+
+    write(sock, cmd, strlen(cmd));
+
+    if (response && resp_size > 0) {
+        ssize_t n = read(sock, response, resp_size - 1);
+        if (n > 0) response[n] = '\0';
+        else response[0] = '\0';
+    }
+
+    close(sock);
+    return 0;
+}
+
 /* Start new daemon */
 static void start_daemon(int port, const char *id, const char *secret) {
     /* Check if port already in use */
@@ -156,18 +187,9 @@ static void start_daemon(int port, const char *id, const char *secret) {
             snprintf(id_arg, sizeof(id_arg), "--id=%s", id);
         }
 
-        char secret_arg[64] = "";
-        if (secret && strlen(secret) > 0) {
-            snprintf(secret_arg, sizeof(secret_arg), "--secret=%s", secret);
-        }
-
-        /* Build exec args based on what's provided */
-        if (strlen(id_arg) > 0 && strlen(secret_arg) > 0) {
-            execlp("python3", "python3", DAEMON_PATH, port_arg, id_arg, secret_arg, NULL);
-        } else if (strlen(id_arg) > 0) {
+        /* Start without secret - will be set via control socket */
+        if (strlen(id_arg) > 0) {
             execlp("python3", "python3", DAEMON_PATH, port_arg, id_arg, NULL);
-        } else if (strlen(secret_arg) > 0) {
-            execlp("python3", "python3", DAEMON_PATH, port_arg, secret_arg, NULL);
         } else {
             execlp("python3", "python3", DAEMON_PATH, port_arg, NULL);
         }
@@ -175,51 +197,28 @@ static void start_daemon(int port, const char *id, const char *secret) {
         exit(1);
     }
 
-    usleep(500000);
+    usleep(500000);  /* Wait for server to start */
     scan_servers();
-}
 
-/* Send HTTP GET request to server */
-static int http_get(int port, const char *path) {
-    int sock = socket(AF_INET, SOCK_STREAM, 0);
-    if (sock < 0) return -1;
-
-    struct sockaddr_in addr;
-    memset(&addr, 0, sizeof(addr));
-    addr.sin_family = AF_INET;
-    addr.sin_port = htons(port);
-    addr.sin_addr.s_addr = inet_addr("127.0.0.1");
-
-    if (connect(sock, (struct sockaddr*)&addr, sizeof(addr)) < 0) {
-        close(sock);
-        return -1;
+    /* Set password via control socket if provided */
+    if (secret && strlen(secret) > 0) {
+        char cmd[64];
+        char resp[64];
+        snprintf(cmd, sizeof(cmd), "set pass %s", secret);
+        control_cmd(port, cmd, resp, sizeof(resp));
+        scan_servers();  /* Refresh to see auth status */
     }
-
-    char request[256];
-    snprintf(request, sizeof(request),
-        "GET %s HTTP/1.0\r\n"
-        "Host: 127.0.0.1:%d\r\n"
-        "Connection: close\r\n\r\n",
-        path, port);
-
-    write(sock, request, strlen(request));
-
-    /* Read response (just drain it) */
-    char buf[512];
-    while (read(sock, buf, sizeof(buf)) > 0);
-
-    close(sock);
-    return 0;
 }
 
-/* Stop daemon via /exit endpoint */
+/* Stop daemon via control socket */
 static void stop_daemon(int index) {
     if (index < 0 || index >= server_count) return;
     if (!servers[index].active) return;
 
-    /* Try graceful shutdown via HTTP /exit */
-    if (http_get(servers[index].port, "/exit") < 0) {
-        /* Fallback to SIGTERM if HTTP fails */
+    char resp[64];
+    /* Try graceful shutdown via control socket */
+    if (control_cmd(servers[index].port, "exit", resp, sizeof(resp)) < 0) {
+        /* Fallback to SIGTERM if socket fails */
         kill(servers[index].pid, SIGTERM);
     }
 
