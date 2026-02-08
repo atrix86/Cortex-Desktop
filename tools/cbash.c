@@ -111,17 +111,20 @@ static char* send_command(void) {
     /* Send command */
     write(sock, command, strlen(command));
 
-    /* Receive output */
+    /* Receive output - use memcpy instead of strcat for O(n) performance */
     int total = 0;
     char buf[4096];
     int n;
 
-    while ((n = read(sock, buf, sizeof(buf) - 1)) > 0) {
-        buf[n] = '\0';
-        if (total + n < MAX_OUTPUT - 1) {
-            strcat(output, buf);
-            total += n;
+    while ((n = read(sock, buf, sizeof(buf))) > 0) {
+        /* Truncate if necessary to prevent overflow */
+        if (total + n >= MAX_OUTPUT - 1) {
+            n = MAX_OUTPUT - 1 - total;
+            if (n <= 0) break;
         }
+        memcpy(output + total, buf, n);
+        total += n;
+        output[total] = '\0';
     }
 
     close(sock);
