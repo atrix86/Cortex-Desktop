@@ -374,15 +374,28 @@ static void draw(void) {
         cairo_show_text(cr, "|");
     }
 
-    /* SECRET input with cursor */
+    /* SECRET input with cursor - show * for each character */
     cairo_move_to(cr, COL_AUTH_X + 3, input_y);
-    if (strlen(input_secret) > 0) {
-        cairo_show_text(cr, "*****");
+    int secret_len = strlen(input_secret);
+    if (secret_len > 0) {
+        char stars[32];
+        int i;
+        for (i = 0; i < secret_len && i < 31; i++) {
+            stars[i] = '*';
+        }
+        stars[i] = '\0';
+        cairo_show_text(cr, stars);
     }
     if (input_focus == 2) {
         cairo_text_extents_t ext;
-        if (strlen(input_secret) > 0) {
-            cairo_text_extents(cr, "*****", &ext);
+        if (secret_len > 0) {
+            char stars[32];
+            int i;
+            for (i = 0; i < secret_len && i < 31; i++) {
+                stars[i] = '*';
+            }
+            stars[i] = '\0';
+            cairo_text_extents(cr, stars, &ext);
         } else {
             ext.x_advance = 0;
         }
