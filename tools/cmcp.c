@@ -44,17 +44,15 @@ static ServerInfo servers[MAX_SERVERS];
 static int server_count = 0;
 static int selected_server = -1;
 
-/* Port input */
-static char port_input[8] = "8081";
-
-/* Secret input */
-static char secret_input[32] = "";
-static int input_focus = 0;  /* 0 = port, 1 = secret */
+/* Input fields for new server */
+static char input_port[8] = "8081";
+static char input_id[16] = "";
+static char input_secret[32] = "";
+static int input_focus = 0;  /* 0=port, 1=id, 2=secret */
 
 /* Button areas */
-static struct { int x, y, w, h; } btn_start = {20, 210, 70, 35};
-static struct { int x, y, w, h; } btn_stop = {100, 210, 90, 35};
-static struct { int x, y, w, h; } btn_close = {260, 210, 70, 35};
+static struct { int x, y, w, h; } btn_stop = {20, 230, 100, 35};
+static struct { int x, y, w, h; } btn_close = {260, 230, 70, 35};
 
 /* Scan for active servers */
 static void scan_servers(void) {
@@ -122,7 +120,7 @@ static void scan_servers(void) {
 }
 
 /* Start new daemon */
-static void start_daemon(int port, const char *secret) {
+static void start_daemon(int port, const char *id, const char *secret) {
     /* Check if port already in use */
     for (int i = 0; i < server_count; i++) {
         if (servers[i].port == port && servers[i].active) {
@@ -136,15 +134,28 @@ static void start_daemon(int port, const char *secret) {
         freopen("/tmp/cmcpd.log", "a", stdout);
         freopen("/tmp/cmcpd.log", "a", stderr);
 
-        char port_str[16];
-        snprintf(port_str, sizeof(port_str), "%d", port);
+        char port_arg[16];
+        snprintf(port_arg, sizeof(port_arg), "--port=%d", port);
 
+        char id_arg[32] = "";
+        if (id && strlen(id) > 0) {
+            snprintf(id_arg, sizeof(id_arg), "--id=%s", id);
+        }
+
+        char secret_arg[64] = "";
         if (secret && strlen(secret) > 0) {
-            char secret_arg[64];
             snprintf(secret_arg, sizeof(secret_arg), "--secret=%s", secret);
-            execlp("python3", "python3", DAEMON_PATH, "--port", port_str, secret_arg, NULL);
+        }
+
+        /* Build exec args based on what's provided */
+        if (strlen(id_arg) > 0 && strlen(secret_arg) > 0) {
+            execlp("python3", "python3", DAEMON_PATH, port_arg, id_arg, secret_arg, NULL);
+        } else if (strlen(id_arg) > 0) {
+            execlp("python3", "python3", DAEMON_PATH, port_arg, id_arg, NULL);
+        } else if (strlen(secret_arg) > 0) {
+            execlp("python3", "python3", DAEMON_PATH, port_arg, secret_arg, NULL);
         } else {
-            execlp("python3", "python3", DAEMON_PATH, "--port", port_str, NULL);
+            execlp("python3", "python3", DAEMON_PATH, port_arg, NULL);
         }
         perror("exec failed");
         exit(1);
@@ -288,71 +299,87 @@ static void draw(void) {
         cairo_show_text(cr, "(no servers running)");
     }
 
-    /* Port input field */
-    cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
+    /* Input row - same layout as server list */
+    int input_y = 70 + server_count * 20;
+    if (input_y < 90) input_y = 90;  /* Minimum position */
+    if (input_y > 150) input_y = 150;  /* Maximum position */
+
+    /* Separator line */
+    cairo_set_source_rgb(cr, 0.3, 0.3, 0.3);
+    cairo_set_line_width(cr, 1);
+    cairo_move_to(cr, 15, input_y - 5);
+    cairo_line_to(cr, WINDOW_WIDTH - 15, input_y - 5);
+    cairo_stroke(cr);
+
+    /* "New:" label */
+    cairo_set_source_rgb(cr, 0.0, 0.8, 0.0);
+    cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
+    cairo_set_font_size(cr, 9);
+    cairo_move_to(cr, 20, input_y + 12);
+    cairo_show_text(cr, "NEW");
+
+    cairo_select_font_face(cr, "Monospace", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
     cairo_set_font_size(cr, 11);
 
-    /* Port field background - highlight if focused */
-    if (input_focus == 0) {
-        cairo_set_source_rgb(cr, 0.15, 0.2, 0.15);  /* Greenish bg when focused */
-    } else {
-        cairo_set_source_rgb(cr, 0.08, 0.08, 0.08);
-    }
-    cairo_rectangle(cr, 20, 170, 80, 22);
-    cairo_fill(cr);
+    /* Input field helper macro-like drawing */
+    #define DRAW_INPUT(x, w, focus_idx, value, placeholder) do { \
+        if (input_focus == focus_idx) { \
+            cairo_set_source_rgb(cr, 0.15, 0.25, 0.15); \
+        } else { \
+            cairo_set_source_rgb(cr, 0.1, 0.1, 0.1); \
+        } \
+        cairo_rectangle(cr, x, input_y, w, 18); \
+        cairo_fill(cr); \
+        cairo_set_source_rgb(cr, input_focus == focus_idx ? 0.0 : 0.3, \
+                             input_focus == focus_idx ? 0.8 : 0.3, 0.3); \
+        cairo_set_line_width(cr, input_focus == focus_idx ? 2 : 1); \
+        cairo_rectangle(cr, x, input_y, w, 18); \
+        cairo_stroke(cr); \
+        cairo_set_source_rgb(cr, 0.0, 1.0, 0.0); \
+        cairo_move_to(cr, x + 3, input_y + 13); \
+        cairo_show_text(cr, strlen(value) > 0 ? value : placeholder); \
+    } while(0)
 
-    /* Port field border */
-    cairo_set_source_rgb(cr, input_focus == 0 ? 0.0 : 0.3, input_focus == 0 ? 0.8 : 0.4, 0.3);
-    cairo_set_line_width(cr, input_focus == 0 ? 2 : 1);
-    cairo_rectangle(cr, 20, 170, 80, 22);
-    cairo_stroke(cr);
+    /* PORT input (column 1) */
+    DRAW_INPUT(50, 45, 0, input_port, "8081");
 
-    /* Port label and text */
-    cairo_set_source_rgb(cr, 0.5, 0.5, 0.5);
-    cairo_move_to(cr, 25, 183);
-    cairo_show_text(cr, "Port:");
-    cairo_set_source_rgb(cr, 0.0, 1.0, 0.0);
-    cairo_select_font_face(cr, "Monospace", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
-    cairo_move_to(cr, 55, 183);
-    cairo_show_text(cr, port_input);
+    /* ID input (column 2) */
+    DRAW_INPUT(100, 55, 1, input_id, "(auto)");
 
-    /* Secret field background - highlight if focused */
-    if (input_focus == 1) {
-        cairo_set_source_rgb(cr, 0.2, 0.2, 0.1);  /* Yellowish bg when focused */
-    } else {
-        cairo_set_source_rgb(cr, 0.08, 0.08, 0.08);
-    }
-    cairo_rectangle(cr, 110, 170, 220, 22);
-    cairo_fill(cr);
-
-    /* Secret field border */
-    cairo_set_source_rgb(cr, input_focus == 1 ? 0.8 : 0.3, input_focus == 1 ? 0.8 : 0.4, input_focus == 1 ? 0.0 : 0.3);
-    cairo_set_line_width(cr, input_focus == 1 ? 2 : 1);
-    cairo_rectangle(cr, 110, 170, 220, 22);
-    cairo_stroke(cr);
-
-    /* Secret label and text */
-    cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
-    cairo_set_source_rgb(cr, 0.5, 0.5, 0.5);
-    cairo_move_to(cr, 115, 183);
-    cairo_show_text(cr, "Secret:");
+    /* SECRET input (column 3) - spans where PID would be */
     cairo_set_source_rgb(cr, 0.8, 0.8, 0.0);
-    cairo_select_font_face(cr, "Monospace", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
-    cairo_move_to(cr, 165, 183);
-    cairo_show_text(cr, strlen(secret_input) > 0 ? secret_input : "(optional)");
+    if (input_focus == 2) {
+        cairo_set_source_rgb(cr, 0.2, 0.2, 0.1);
+    } else {
+        cairo_set_source_rgb(cr, 0.1, 0.1, 0.1);
+    }
+    cairo_rectangle(cr, 160, input_y, 80, 18);
+    cairo_fill(cr);
+    cairo_set_source_rgb(cr, input_focus == 2 ? 0.8 : 0.3, input_focus == 2 ? 0.8 : 0.3, input_focus == 2 ? 0.0 : 0.3);
+    cairo_set_line_width(cr, input_focus == 2 ? 2 : 1);
+    cairo_rectangle(cr, 160, input_y, 80, 18);
+    cairo_stroke(cr);
+    cairo_set_source_rgb(cr, 0.8, 0.8, 0.0);
+    cairo_move_to(cr, 163, input_y + 13);
+    cairo_show_text(cr, strlen(input_secret) > 0 ? input_secret : "(none)");
 
-    /* Start button */
+    #undef DRAW_INPUT
+
+    /* Start button - inline with input row */
     cairo_set_source_rgb(cr, 0.0, 0.4, 0.0);
-    cairo_rectangle(cr, btn_start.x, btn_start.y, btn_start.w, btn_start.h);
+    cairo_rectangle(cr, 250, input_y, 50, 18);
     cairo_fill(cr);
     cairo_set_source_rgb(cr, 0.0, 0.8, 0.0);
-    cairo_rectangle(cr, btn_start.x, btn_start.y, btn_start.w, btn_start.h);
+    cairo_rectangle(cr, 250, input_y, 50, 18);
     cairo_stroke(cr);
     cairo_set_source_rgb(cr, 1.0, 1.0, 1.0);
     cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
-    cairo_set_font_size(cr, 11);
-    cairo_move_to(cr, btn_start.x + 15, btn_start.y + 22);
+    cairo_set_font_size(cr, 10);
+    cairo_move_to(cr, 260, input_y + 13);
     cairo_show_text(cr, "Start");
+
+    /* Bottom buttons */
+    cairo_set_font_size(cr, 11);
 
     /* Stop button - show selected server port */
     int can_stop = (selected_server >= 0 && selected_server < server_count);
@@ -371,7 +398,7 @@ static void draw(void) {
     if (can_stop) {
         cairo_set_source_rgb(cr, 1.0, 1.0, 1.0);
         char stop_label[32];
-        snprintf(stop_label, sizeof(stop_label), "Stop %d", servers[selected_server].port);
+        snprintf(stop_label, sizeof(stop_label), "Stop :%d", servers[selected_server].port);
         cairo_move_to(cr, btn_stop.x + 8, btn_stop.y + 22);
         cairo_show_text(cr, stop_label);
     } else {
@@ -380,7 +407,7 @@ static void draw(void) {
         cairo_show_text(cr, "Stop");
         cairo_set_font_size(cr, 8);
         cairo_move_to(cr, btn_stop.x + 5, btn_stop.y + 28);
-        cairo_show_text(cr, "(select above)");
+        cairo_show_text(cr, "(click server)");
         cairo_set_font_size(cr, 11);
     }
 
@@ -405,8 +432,18 @@ static int in_rect(int x, int y, int rx, int ry, int rw, int rh) {
     return x >= rx && x <= rx + rw && y >= ry && y <= ry + rh;
 }
 
+/* Get input row Y position */
+static int get_input_y(void) {
+    int input_y = 70 + server_count * 20;
+    if (input_y < 90) input_y = 90;
+    if (input_y > 150) input_y = 150;
+    return input_y;
+}
+
 /* Handle click */
 static void handle_click(int x, int y) {
+    int input_y = get_input_y();
+
     /* Check server list clicks */
     if (x >= 15 && x <= WINDOW_WIDTH - 15 && y >= 55 && y < 55 + server_count * 20) {
         selected_server = (y - 55) / 20;
@@ -416,26 +453,33 @@ static void handle_click(int x, int y) {
     }
 
     /* Port input field click */
-    if (in_rect(x, y, 20, 170, 80, 22)) {
+    if (in_rect(x, y, 50, input_y, 45, 18)) {
         input_focus = 0;
         draw();
         return;
     }
 
-    /* Secret input field click */
-    if (in_rect(x, y, 110, 170, 220, 22)) {
+    /* ID input field click */
+    if (in_rect(x, y, 100, input_y, 55, 18)) {
         input_focus = 1;
         draw();
         return;
     }
 
-    /* Start button */
-    if (in_rect(x, y, btn_start.x, btn_start.y, btn_start.w, btn_start.h)) {
-        int port = atoi(port_input);
+    /* Secret input field click */
+    if (in_rect(x, y, 160, input_y, 80, 18)) {
+        input_focus = 2;
+        draw();
+        return;
+    }
+
+    /* Start button (inline) */
+    if (in_rect(x, y, 250, input_y, 50, 18)) {
+        int port = atoi(input_port);
         if (port > 0 && port < 65536) {
-            start_daemon(port, secret_input);
-            /* Clear secret after start for security */
-            memset(secret_input, 0, sizeof(secret_input));
+            start_daemon(port, input_id, input_secret);
+            /* Clear secret after start */
+            memset(input_secret, 0, sizeof(input_secret));
             draw();
         }
         return;
@@ -468,34 +512,31 @@ static void handle_key(XKeyEvent *ev) {
     }
 
     if (keysym == XK_Tab) {
-        input_focus = (input_focus + 1) % 2;
+        input_focus = (input_focus + 1) % 3;
         draw();
         return;
     }
 
     if (keysym == XK_Return) {
-        int port = atoi(port_input);
+        int port = atoi(input_port);
         if (port > 0 && port < 65536) {
-            start_daemon(port, secret_input);
-            memset(secret_input, 0, sizeof(secret_input));
+            start_daemon(port, input_id, input_secret);
+            memset(input_secret, 0, sizeof(input_secret));
             draw();
         }
         return;
     }
 
     if (keysym == XK_BackSpace) {
-        if (input_focus == 0) {
-            int plen = strlen(port_input);
-            if (plen > 0) {
-                port_input[plen - 1] = '\0';
-                draw();
-            }
-        } else {
-            int slen = strlen(secret_input);
-            if (slen > 0) {
-                secret_input[slen - 1] = '\0';
-                draw();
-            }
+        char *field = NULL;
+        if (input_focus == 0) field = input_port;
+        else if (input_focus == 1) field = input_id;
+        else field = input_secret;
+
+        int flen = strlen(field);
+        if (flen > 0) {
+            field[flen - 1] = '\0';
+            draw();
         }
         return;
     }
@@ -503,21 +544,34 @@ static void handle_key(XKeyEvent *ev) {
     /* Character input */
     if (len > 0 && buf[0] >= 32 && buf[0] < 127) {
         if (input_focus == 0) {
-            /* Port: only numbers */
+            /* Port: only numbers, max 5 chars */
             if (buf[0] >= '0' && buf[0] <= '9') {
-                int plen = strlen(port_input);
+                int plen = strlen(input_port);
                 if (plen < 5) {
-                    port_input[plen] = buf[0];
-                    port_input[plen + 1] = '\0';
+                    input_port[plen] = buf[0];
+                    input_port[plen + 1] = '\0';
+                    draw();
+                }
+            }
+        } else if (input_focus == 1) {
+            /* ID: alphanumeric, max 12 chars */
+            if ((buf[0] >= 'a' && buf[0] <= 'z') ||
+                (buf[0] >= 'A' && buf[0] <= 'Z') ||
+                (buf[0] >= '0' && buf[0] <= '9') ||
+                buf[0] == '_' || buf[0] == '-') {
+                int ilen = strlen(input_id);
+                if (ilen < 12) {
+                    input_id[ilen] = buf[0];
+                    input_id[ilen + 1] = '\0';
                     draw();
                 }
             }
         } else {
-            /* Secret: any printable character */
-            int slen = strlen(secret_input);
-            if (slen < 30) {
-                secret_input[slen] = buf[0];
-                secret_input[slen + 1] = '\0';
+            /* Secret: any printable, max 20 chars */
+            int slen = strlen(input_secret);
+            if (slen < 20) {
+                input_secret[slen] = buf[0];
+                input_secret[slen + 1] = '\0';
                 draw();
             }
         }
