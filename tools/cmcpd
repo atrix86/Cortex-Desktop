@@ -610,7 +610,7 @@ def remove_control_socket():
 
 def handle_control_command(cmd: str) -> str:
     """Handle a control command from the Unix socket."""
-    global SERVER_SECRET, SERVER_USER
+    global SERVER_ID, SERVER_SECRET, SERVER_USER
 
     cmd = cmd.strip()
     parts = cmd.split(' ', 2)
