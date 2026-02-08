@@ -112,17 +112,23 @@ static void scan_servers(void) {
 
             char *port_start = strstr(buf, "\"port\":");
             if (port_start) {
-                s->port = atoi(port_start + 7);
+                port_start += 7;
+                while (*port_start == ' ') port_start++;
+                s->port = atoi(port_start);
             }
 
             char *pid_start = strstr(buf, "\"pid\":");
             if (pid_start) {
-                s->pid = atoi(pid_start + 6);
+                pid_start += 6;
+                while (*pid_start == ' ') pid_start++;
+                s->pid = atoi(pid_start);
             }
 
             char *auth_start = strstr(buf, "\"auth\":");
             if (auth_start) {
-                s->auth = (strncmp(auth_start + 7, "true", 4) == 0) ? 1 : 0;
+                auth_start += 7;
+                while (*auth_start == ' ') auth_start++;
+                s->auth = (strncmp(auth_start, "true", 4) == 0) ? 1 : 0;
             }
 
             /* Check if process is still running */
