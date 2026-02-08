@@ -98,14 +98,30 @@ static double ansi_colors[16][3] = {
     {1.0, 1.0, 1.0},       /* 15: bright white */
 };
 
-/* Allocate screen buffer */
-static void alloc_screen(void) {
+/* Allocate screen buffer - returns 0 on success, -1 on failure */
+static int alloc_screen(void) {
     screen = malloc(rows * sizeof(char*));
+    if (!screen) {
+        fprintf(stderr, "Failed to allocate screen buffer\n");
+        return -1;
+    }
+
     for (int i = 0; i < rows; i++) {
         screen[i] = malloc(cols + 1);
+        if (!screen[i]) {
+            fprintf(stderr, "Failed to allocate screen row %d\n", i);
+            /* Free already allocated rows */
+            for (int j = 0; j < i; j++) {
+                free(screen[j]);
+            }
+            free(screen);
+            screen = NULL;
+            return -1;
+        }
         memset(screen[i], ' ', cols);
         screen[i][cols] = '\0';
     }
+    return 0;
 }
 
 /* Free screen buffer */
@@ -827,7 +843,9 @@ int main(int argc, char *argv[]) {
     signal(SIGCHLD, child_handler);
 
     /* Allocate screen buffer */
-    alloc_screen();
+    if (alloc_screen() < 0) {
+        return 1;
+    }
     clear_screen();
 
     /* Open display */
