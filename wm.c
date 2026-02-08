@@ -171,7 +171,7 @@ static void handle_client_message(XClientMessageEvent *ev) {
                 if (win) {
                     /* Truncate title to prevent overflow */
                     char safe_title[64];
-                    snprintf(safe_title, sizeof(safe_title), "%.60s", win->title ? win->title : "");
+                    snprintf(safe_title, sizeof(safe_title), "%.60s", win->title);
 
                     written = snprintf(p, remaining, "%s{\"id\":%lu,\"title\":\"%s\",\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d,\"focused\":%d}",
                                  i > 0 ? "," : "",
