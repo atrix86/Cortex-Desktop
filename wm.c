@@ -4,6 +4,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <libgen.h>
+#include <limits.h>
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
 #include <X11/Xatom.h>
@@ -11,6 +13,9 @@
 #include "wm.h"
 #include "window.h"
 #include "ui.h"
+
+/* Base directory of the executable (for resolving tool paths) */
+static char exe_dir[PATH_MAX] = ".";
 
 static Display *display = NULL;
 static int screen;
@@ -66,6 +71,16 @@ static int on_x_error(Display *dpy, XErrorEvent *ev) {
 
 /* Initialize WM */
 int wm_init(void) {
+    /* Resolve executable directory for tool paths */
+    char exe_path[PATH_MAX];
+    ssize_t len = readlink("/proc/self/exe", exe_path, sizeof(exe_path) - 1);
+    if (len > 0) {
+        exe_path[len] = '\0';
+        char *dir = dirname(exe_path);
+        strncpy(exe_dir, dir, sizeof(exe_dir) - 1);
+        exe_dir[sizeof(exe_dir) - 1] = '\0';
+    }
+
     display = XOpenDisplay(NULL);
     if (!display) {
         fprintf(stderr, "Cannot open display\n");
@@ -132,6 +147,37 @@ int wm_become_wm(void) {
 /* Forward declaration for spawn */
 static void spawn(const char *cmd);
 
+/* Escape a string for safe JSON embedding (handles ", \, control chars) */
+static void json_escape_string(const char *src, char *dst, size_t dst_size) {
+    size_t j = 0;
+    for (size_t i = 0; src[i] && j < dst_size - 2; i++) {
+        unsigned char c = (unsigned char)src[i];
+        if (c == '"' || c == '\\') {
+            if (j + 2 >= dst_size - 1) break;
+            dst[j++] = '\\';
+            dst[j++] = c;
+        } else if (c == '\n') {
+            if (j + 2 >= dst_size - 1) break;
+            dst[j++] = '\\';
+            dst[j++] = 'n';
+        } else if (c == '\r') {
+            if (j + 2 >= dst_size - 1) break;
+            dst[j++] = '\\';
+            dst[j++] = 'r';
+        } else if (c == '\t') {
+            if (j + 2 >= dst_size - 1) break;
+            dst[j++] = '\\';
+            dst[j++] = 't';
+        } else if (c < 0x20) {
+            /* Other control chars: skip */
+            continue;
+        } else {
+            dst[j++] = c;
+        }
+    }
+    dst[j] = '\0';
+}
+
 /* IPC: Set response property on root window */
 static void ipc_set_response(const char *response) {
     XChangeProperty(display, root, atom_cortex_response,
@@ -174,9 +220,9 @@ static void handle_client_message(XClientMessageEvent *ev) {
             for (int i = 0; i < count && remaining > 100; i++) {
                 ManagedWindow *win = window_get(i);
                 if (win) {
-                    /* Truncate title to prevent overflow */
-                    char safe_title[64];
-                    snprintf(safe_title, sizeof(safe_title), "%.60s", win->title);
+                    /* Escape title for valid JSON */
+                    char safe_title[128];
+                    json_escape_string(win->title, safe_title, sizeof(safe_title));
 
                     written = snprintf(p, remaining, "%s{\"id\":%lu,\"title\":\"%s\",\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d,\"focused\":%d}",
                                  i > 0 ? "," : "",
@@ -244,9 +290,12 @@ static void handle_client_message(XClientMessageEvent *ev) {
         case CORTEX_CMD_GET_FOCUSED: {
             ManagedWindow *win = window_get_focused();
             if (win) {
-                sprintf(response, "{\"id\":%lu,\"title\":\"%s\",\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d}",
-                        win->client_window, win->title,
-                        win->x, win->y, win->width, win->height);
+                char safe_title[128];
+                json_escape_string(win->title, safe_title, sizeof(safe_title));
+                snprintf(response, sizeof(response),
+                         "{\"id\":%lu,\"title\":\"%s\",\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d}",
+                         win->client_window, safe_title,
+                         win->x, win->y, win->width, win->height);
                 ipc_set_response(response);
             } else {
                 ipc_set_response("null");
@@ -277,7 +326,7 @@ static void handle_client_message(XClientMessageEvent *ev) {
         }
 
         default:
-            sprintf(response, "ERR:unknown command %d", cmd);
+            snprintf(response, sizeof(response), "ERR:unknown command %d", cmd);
             ipc_set_response(response);
             break;
     }
@@ -381,7 +430,12 @@ static void handle_button_release(XButtonEvent *ev) {
 
 /* Spawn a program */
 static void spawn(const char *cmd) {
-    if (fork() == 0) {
+    pid_t pid = fork();
+    if (pid < 0) {
+        perror("fork");
+        return;
+    }
+    if (pid == 0) {
         setsid();
         execlp("/bin/sh", "sh", "-c", cmd, NULL);
         exit(1);
@@ -393,11 +447,15 @@ static void handle_toolbar_action(const char *action) {
     printf("Toolbar action: %s\n", action);
 
     if (strcmp(action, "mcp") == 0) {
-        printf("MCP button - launching cmcp\n");
-        spawn("/home/cortex/Cortex-Desktop/tools/cmcp");
+        char path[PATH_MAX + 32];
+        snprintf(path, sizeof(path), "%s/tools/cmcp", exe_dir);
+        printf("MCP button - launching %s\n", path);
+        spawn(path);
     } else if (strcmp(action, "exe") == 0) {
-        printf("EXE button - launching cexe\n");
-        spawn("/home/cortex/Cortex-Desktop/tools/cexe");
+        char path[PATH_MAX + 32];
+        snprintf(path, sizeof(path), "%s/tools/cexe", exe_dir);
+        printf("EXE button - launching %s\n", path);
+        spawn(path);
     } else if (strcmp(action, "info") == 0) {
         printf("INFO button clicked - not implemented yet\n");
     } else if (strcmp(action, "exit") == 0) {
@@ -448,15 +506,29 @@ static void handle_expose(XExposeEvent *ev) {
 }
 
 static void handle_configure_request(XConfigureRequestEvent *ev) {
-    /* For now, just grant the request */
+    ManagedWindow *win = window_find_by_client(ev->window);
     XWindowChanges changes;
-    changes.x = ev->x;
-    changes.y = ev->y;
-    changes.width = ev->width;
-    changes.height = ev->height;
-    changes.border_width = ev->border_width;
-    changes.sibling = ev->above;
-    changes.stack_mode = ev->detail;
+
+    if (win) {
+        /* Managed window: enforce WM position/size, allow stacking changes */
+        changes.x = win->x;
+        changes.y = win->y;
+        changes.width = win->width;
+        changes.height = win->height;
+        changes.border_width = ev->border_width;
+        changes.sibling = ev->above;
+        changes.stack_mode = ev->detail;
+    } else {
+        /* Unmanaged window: grant the request */
+        changes.x = ev->x;
+        changes.y = ev->y;
+        changes.width = ev->width;
+        changes.height = ev->height;
+        changes.border_width = ev->border_width;
+        changes.sibling = ev->above;
+        changes.stack_mode = ev->detail;
+    }
+
     XConfigureWindow(display, ev->window, ev->value_mask, &changes);
 }
 
@@ -527,4 +599,15 @@ int wm_get_screen(void) {
 void wm_get_screen_size(int *width, int *height) {
     if (width) *width = screen_width;
     if (height) *height = screen_height;
+}
+
+/* Called by window_unmanage() to clear stale pointers after array shift */
+void wm_on_window_removed(void *removed_ptr) {
+    if (drag_window == (ManagedWindow *)removed_ptr) {
+        drag_window = NULL;
+    }
+    if (resize_window == (ManagedWindow *)removed_ptr) {
+        resize_window = NULL;
+        resize_active = 0;
+    }
 }
