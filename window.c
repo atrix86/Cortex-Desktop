@@ -161,6 +161,10 @@ void window_manage(Window client) {
                 True, ButtonPressMask,
                 GrabModeSync, GrabModeAsync, None, None);
 
+    /* Watch the client for title (WM_NAME/_NET_WM_NAME) changes so the titlebar
+     * stays in sync after the initial map. */
+    XSelectInput(display, client, PropertyChangeMask);
+
     /* Map both windows */
     XMapWindow(display, frame);
     XMapWindow(display, client);
@@ -374,6 +378,15 @@ void window_unmanage(Window client) {
     if (window_count > 0 && !focused_window) {
         window_focus(&windows[window_count - 1]);
     }
+}
+
+/* Re-read a managed window's title (e.g. after a WM_NAME change) and redraw */
+void window_update_title(Window client) {
+    ManagedWindow *win = window_find_by_client(client);
+    if (!win) return;
+
+    get_window_title(client, win->title, MAX_TITLE_LEN);
+    ui_draw_titlebar(win);
 }
 
 /* Get focused window */

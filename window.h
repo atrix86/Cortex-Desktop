@@ -51,6 +51,9 @@ void window_resize(ManagedWindow *win, int new_width, int new_height);
 /* Close window */
 void window_close(ManagedWindow *win);
 
+/* Re-read a managed window's title and redraw its titlebar */
+void window_update_title(Window client);
+
 /* Unmanage window (when it closes) */
 void window_unmanage(Window client);
 

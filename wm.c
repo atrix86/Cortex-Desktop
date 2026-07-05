@@ -380,15 +380,23 @@ static void handle_button_press(XButtonEvent *ev) {
         /* CRITICAL: Focus the window! */
         window_focus(win);
 
+        /* Pointer position relative to the frame's top-left. Derived from root
+         * coordinates so it is correct no matter whether the event was reported
+         * against the frame, the (reparented) client, or the root window - all
+         * three lookup paths above feed into this. Using ev->x/ev->y directly
+         * would be client-relative or root-relative in those cases. */
+        int fx = ev->x_root - win->x;
+        int fy = ev->y_root - win->y;
+
         /* Check if click is on close button */
-        if (ui_titlebar_close_button_hit(win, ev->x, ev->y)) {
+        if (ui_titlebar_close_button_hit(win, fx, fy)) {
             printf("Close button clicked!\n");
             window_close(win);
             return;
         }
 
         /* Check if click is on resize grip (bottom-right) */
-        if (ui_resize_grip_hit(win, ev->x, ev->y)) {
+        if (ui_resize_grip_hit(win, fx, fy)) {
             resize_active = 1;
             resize_window = win;
             resize_start_x = ev->x_root;
@@ -400,7 +408,7 @@ static void handle_button_press(XButtonEvent *ev) {
         }
 
         /* Check if click is on titlebar (for dragging) */
-        if (ev->y < TITLEBAR_HEIGHT) {
+        if (fy < TITLEBAR_HEIGHT) {
             drag_window = win;
             drag_start_x = ev->x_root;
             drag_start_y = ev->y_root;
@@ -507,19 +515,33 @@ static void handle_expose(XExposeEvent *ev) {
 
 static void handle_configure_request(XConfigureRequestEvent *ev) {
     ManagedWindow *win = window_find_by_client(ev->window);
-    XWindowChanges changes;
 
     if (win) {
-        /* Managed window: enforce WM position/size, allow stacking changes */
-        changes.x = win->x;
-        changes.y = win->y;
+        /* Managed window: the WM owns placement. Honor client size requests by
+         * resizing the frame around the requested content size; ignore client
+         * position requests. The client always lives at (0, TITLEBAR_HEIGHT). */
+        if (ev->value_mask & (CWWidth | CWHeight)) {
+            int content_w = (ev->value_mask & CWWidth)
+                ? ev->width : win->width;
+            int content_h = (ev->value_mask & CWHeight)
+                ? ev->height
+                : win->height - TITLEBAR_HEIGHT - WINDOW_STATUSBAR_HEIGHT;
+            window_resize(win, content_w,
+                          content_h + TITLEBAR_HEIGHT + WINDOW_STATUSBAR_HEIGHT);
+        }
+
+        /* Pin the client inside the frame and send it a ConfigureNotify so it
+         * learns its real geometry (never the frame's root coordinates). */
+        XWindowChanges changes;
+        changes.x = 0;
+        changes.y = TITLEBAR_HEIGHT;
         changes.width = win->width;
-        changes.height = win->height;
-        changes.border_width = ev->border_width;
-        changes.sibling = ev->above;
-        changes.stack_mode = ev->detail;
+        changes.height = win->height - TITLEBAR_HEIGHT - WINDOW_STATUSBAR_HEIGHT;
+        XConfigureWindow(display, win->client_window,
+                         CWX | CWY | CWWidth | CWHeight, &changes);
     } else {
-        /* Unmanaged window: grant the request */
+        /* Unmanaged window: grant the request verbatim */
+        XWindowChanges changes;
         changes.x = ev->x;
         changes.y = ev->y;
         changes.width = ev->width;
@@ -527,9 +549,19 @@ static void handle_configure_request(XConfigureRequestEvent *ev) {
         changes.border_width = ev->border_width;
         changes.sibling = ev->above;
         changes.stack_mode = ev->detail;
+        XConfigureWindow(display, ev->window, ev->value_mask, &changes);
     }
+}
 
-    XConfigureWindow(display, ev->window, ev->value_mask, &changes);
+static void handle_property_notify(XPropertyEvent *ev) {
+    static Atom net_wm_name = None;
+    if (net_wm_name == None) {
+        net_wm_name = XInternAtom(display, "_NET_WM_NAME", False);
+    }
+    /* A window's title changed - refresh its titlebar */
+    if (ev->atom == XA_WM_NAME || ev->atom == net_wm_name) {
+        window_update_title(ev->window);
+    }
 }
 
 /* Main event loop */
@@ -570,6 +602,9 @@ void wm_event_loop(void) {
                 break;
             case ConfigureRequest:
                 handle_configure_request(&ev.xconfigurerequest);
+                break;
+            case PropertyNotify:
+                handle_property_notify(&ev.xproperty);
                 break;
             case ClientMessage:
                 handle_client_message(&ev.xclient);
