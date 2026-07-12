@@ -1,7 +1,7 @@
 # Cortex-Desktop Dokumentation
 
-**Letzte Aktualisierung:** 2026-02-08
-**Basis:** Vollständige Code-Analyse (1.613 Zeilen C-Code)
+**Letzte Aktualisierung:** 2026-07-12
+**Basis:** Vollständige Code-Analyse (WM 1.747 Zeilen C · Tools 3.162 Zeilen C · cmcpd 823 Zeilen Python)
 
 ---
 
@@ -20,14 +20,17 @@
 
 ## Was ist Cortex-Desktop?
 
-Cortex-Desktop ist ein **minimalistischer X11 Window Manager in C** (1.613 LOC) mit integriertem IPC-System und 7 MCP-Tools für LLM-Integration.
+Cortex-Desktop ist ein **minimalistischer X11 Window Manager in C** mit integriertem
+IPC-System, einer Werkzeug-Suite (8 Programme) und einem MCP-Server mit **17 MCP-Tools**
+für LLM-Integration.
 
 ### Kernmerkmale
 
 - ✓ **Korrekter Fokus** via `XSetInputFocus()` (Hauptfeature!)
-- ✓ **Reparenting WM** mit Cairo-Dekoration
-- ✓ **IPC via X11 Properties** (_CORTEX_CMD, _CORTEX_RESPONSE)
-- ✓ **8 MCP-Tools** (ccmd, cbash, cbashd, cterm, ctermd, cexe, cmcp, cmcpd)
+- ✓ **Reparenting WM** mit Cairo-Dekoration (Titel-Updates live via PropertyNotify)
+- ✓ **IPC via X11 Properties** (_CORTEX_CMD, _CORTEX_RESPONSE, _CORTEX_SPAWN)
+- ✓ **8 Werkzeuge** (ccmd, cbash, cbashd, cterm, ctermd, cexe, cmcp, cmcpd)
+- ✓ **17 MCP-Tools** in cmcpd (Fenster, bash, Dateien, Shared Terminal)
 - ✓ **4 Toolbar-Buttons** (MCP, EXE, INFO, EXIT)
 
 ### Technologie
@@ -37,14 +40,15 @@ Cortex-Desktop ist ein **minimalistischer X11 Window Manager in C** (1.613 LOC) 
 - **Rendering**: Cairo 2D
 - **Build**: GNU Make
 - **IPC**: X11 ClientMessage + Unix Sockets
+- **MCP**: JSON-RPC über HTTPS (self-signed, Basic Auth/Bearer)
 
-### Statistik
+### Statistik (Stand 2026-07-12)
 
 ```
-Window Manager:   531 Zeilen (main.c + wm.c + window.c + ui.c)
-Header Files:     82 Zeilen
-Tools:            ~1.000 Zeilen
-Gesamt:           1.613 Zeilen C-Code + 1 Python-Script
+Window Manager:   1.605 Zeilen (main.c 90 + wm.c 648 + window.c 406 + ui.c 461)
+Header Files:       142 Zeilen
+Tools (C):        3.162 Zeilen
+cmcpd (Python):     823 Zeilen
 ```
 
 ---
@@ -72,7 +76,7 @@ Gesamt:           1.613 Zeilen C-Code + 1 Python-Script
 
 ### 3. TOOLS.md
 
-**Alle 8 MCP-Tools:**
+**Alle 8 Werkzeuge + die 17 MCP-Tools:**
 - **ccmd**: WM Command Client
 - **cbash**: Bash Terminal Client
 - **cbashd**: Bash Terminal Daemon (Unix Socket)
@@ -80,7 +84,7 @@ Gesamt:           1.613 Zeilen C-Code + 1 Python-Script
 - **ctermd**: PTY Terminal Daemon (ANSI-Parser)
 - **cexe**: Execute Dialog
 - **cmcp**: MCP Control Panel (GUI)
-- **cmcpd**: MCP HTTP Server (Python)
+- **cmcpd**: MCP Server über HTTPS (Python) — stellt die 17 MCP-Tools bereit
 
 ### 4. ENTWICKLUNG.md
 
@@ -100,40 +104,42 @@ Gesamt:           1.613 Zeilen C-Code + 1 Python-Script
 
 | Modul | Datei | Zeilen | Funktion |
 |-------|-------|--------|----------|
-| Entry Point | main.c | 91 | Init, Signal-Handler, Event-Loop Start |
-| WM Core | wm.c | 531 | Event-Loop, IPC, Toolbar-Handler |
-| Window Mgmt | window.c | 394 | Reparenting, **Fokus-Fix**, Lifecycle |
-| UI Rendering | ui.c | 462 | Cairo-Rendering, Toolbar, Decorations |
+| Entry Point | main.c | 90 | Init, Signal-Handler, Event-Loop Start |
+| WM Core | wm.c | 648 | Event-Loop, IPC, ConfigureRequest, Toolbar-Handler |
+| Window Mgmt | window.c | 406 | Reparenting, **Fokus-Fix**, Lifecycle, Titel-Updates |
+| UI Rendering | ui.c | 461 | Cairo-Rendering, Toolbar, Decorations |
 
-### MCP-Tools
+### Werkzeuge
 
-| Tool | Größe | Typ | Funktion |
-|------|-------|-----|----------|
-| cortex-wm | ~30KB | Binary | Window Manager |
-| ccmd | ~15KB | Binary (C) | IPC Client |
-| cbash | ~12KB | Binary (C) | Bash Client |
-| cbashd | ~25KB | Binary (C) | Bash Daemon (GUI) |
-| cterm | ~10KB | Binary (C) | Terminal Client |
-| ctermd | ~45KB | Binary (C) | PTY Terminal Daemon |
-| cexe | ~18KB | Binary (C) | Execute Dialog |
-| cmcp | ~22KB | Binary (C) | MCP Control Panel |
-| cmcpd | ~10KB | Script (Python) | MCP HTTP Server |
+| Tool | Zeilen | Typ | Funktion |
+|------|--------|-----|----------|
+| cortex-wm | 1.747 | Binary (C) | Window Manager |
+| ccmd | 230 | Binary (C) | IPC Client |
+| cbash | 172 | Binary (C) | Bash Client |
+| cbashd | 440 | Binary (C) | Bash Daemon (GUI) |
+| cterm | 279 | Binary (C) | Terminal Client |
+| ctermd | 994 | Binary (C) | PTY Terminal Daemon |
+| cexe | 246 | Binary (C) | Execute Dialog |
+| cmcp | 801 | Binary (C) | MCP Control Panel |
+| cmcpd | 823 | Script (Python) | MCP Server (HTTPS, 17 Tools) |
 
 ---
 
-## Integration mit Cortex-Server
+## Integration mit einem LLM-System
 
-Cortex-Desktop kann von Cortex-Server (Go LLM Server) genutzt werden:
+Ein LLM-System spricht cmcpd per MCP (JSON-RPC über HTTPS, Basic Auth/Bearer):
 
 ```
-Cortex-Server (LLM)
-  ├─ Tool: bash → ccmd list
-  ├─ Tool: bash → cbash --id=server1 -c "ls"
-  └─ MCP Bridge → http://localhost:8081 (cmcpd)
-       └─ Desktop Tools (list_windows, focus_window, ...)
+LLM-System (MCP-Client)
+  └─ MCP → https://localhost:8081 (cmcpd)
+       ├─ Fenster: list_windows, focus_window, spawn, …  (via ccmd → X11-IPC)
+       ├─ bash / read_file / write_file                   (via cbash → cbashd, sichtbar)
+       └─ Shared Terminal: shared_open/read/write/…       (via cterm → ctermd, PTY)
 ```
 
-**Details:** Siehe [../Cortex-Server/doku/INTEGRATION.md](../../Cortex-Server/doku/INTEGRATION.md)
+**Historisch:** Die ursprüngliche Gegenstelle war der alte Cortex-Server (Go) — der
+existiert nicht mehr (heute: cortex-os, Python). `cortex.sh` stammt aus dieser Ära;
+die Anbindung an cortex-os ist offen.
 
 ---
 
@@ -231,20 +237,25 @@ make test
 ### Performance
 
 - **Event Compression**: MotionNotify Events werden komprimiert
-- **Cairo Caching**: Surfaces werden wiederverwendet
+- **Cairo Surfaces**: werden pro Redraw neu erstellt (Caching wäre möglich, ist aber
+  nicht implementiert — siehe ARCHITEKTUR §7)
 - **Max Windows**: 100 (hardcoded, static array)
 
 ### Sicherheit
 
-- **Command Injection**: Nicht möglich (kein Shell-Parsing in IPC)
-- **cbashd**: ACHTUNG - führt beliebigen Code aus! Nur in vertrauenswürdiger Umgebung
-- **Authentication**: cmcpd hat Basic Auth + Bearer Token
+- **Fenster-IPC** (focus/move/resize/close): kein Shell-Parsing, direkte Xlib-Aufrufe
+- **SPAWN + bash-Tool**: laufen durch `sh -c` — führen by design beliebigen Code aus!
+  Nur in vertrauenswürdiger Umgebung betreiben
+- **cbashd/ctermd**: ACHTUNG - führen beliebigen Code aus! Unix-Sockets sind lokal,
+  aber unauthentifiziert
+- **Authentication**: cmcpd hat HTTPS (self-signed, per Port) + Basic Auth/Bearer
+  (SHA256-Passwort-Hash)
 
 ### Erweiterbarkeit
 
-- **Neue IPC-Kommandos**: In wm.c hinzufügen
+- **Neue IPC-Kommandos**: In wm.c hinzufügen (+ ccmd + ggf. cmcpd-Tool)
 - **Neue Window-Typen**: WindowType enum erweitern
-- **Neue Tools**: Via create_tool oder manuell in tools/
+- **Neue Tools**: eigenes .c unter tools/ + Target in tools/Makefile
 
 ---
 
@@ -253,11 +264,11 @@ make test
 | Feature | Cortex | dwm | i3 | awesome |
 |---------|--------|-----|----|----|
 | Sprache | C | C | C | C + Lua |
-| LOC | 1.613 | ~2.000 | ~10.000 | ~30.000 |
+| LOC | 1.747 (WM) | ~2.000 | ~10.000 | ~30.000 |
 | Tiling | Nein | Ja | Ja | Ja |
 | Config | Runtime | Recompile | Text | Lua |
 | IPC | X11 Props | Keine | i3-msg | awesome-client |
-| MCP Tools | Ja (7) | Nein | Nein | Nein |
+| MCP Tools | Ja (17) | Nein | Nein | Nein |
 
 ---
 

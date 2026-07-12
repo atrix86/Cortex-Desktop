@@ -1,54 +1,46 @@
 # Dokumentations-Status
 
-**Erstellt:** 2026-02-08
-**Basis:** Vollständige Code-Analyse (1.613 Zeilen C)
+**Aktualisiert:** 2026-07-12 (vorher 2026-02-08)
+**Basis:** Vollständige Code-Analyse (WM 1.747 Zeilen C · Tools 3.162 Zeilen C · cmcpd 823 Zeilen Python)
 
-## Fertiggestellt
+## Stand
 
-✓ **INDEX.md** - Übersicht und Navigation
-✓ **ARCHITEKTUR.md** - Vollständige technische Architektur (alle 1.613 Zeilen dokumentiert)
+✓ **INDEX.md** — Übersicht und Navigation
+✓ **ARCHITEKTUR.md** — Technische Architektur, auf Code-Stand 2026-07-12 gebracht
+  (json_escape_string, frame-relative Klick-Koordinaten, ConfigureRequest-Semantik,
+  PropertyNotify/Titel-Updates, exe_dir statt hartkodierter Pfade, §9 Bekannte Probleme)
+✓ **API-REFERENCE.md** — IPC-Protokoll (neu erstellt 2026-07-12)
+✓ **TOOLS.md** — 8 Programme + 17 MCP-Tools (neu erstellt 2026-07-12)
+✓ **ENTWICKLUNG.md** — Development Guide (neu erstellt 2026-07-12)
 
-## In Arbeit
-
-Die folgenden Dokumente werden noch erstellt:
-- API-REFERENCE.md (IPC-Protokoll)
-- TOOLS.md (7 MCP-Tools)
-- ENTWICKLUNG.md (Development Guide)
-
-## Analyse-Ergebnisse
-
-### Tatsächliche Zeilen (nicht geschätzt!)
+## Zeilen (gemessen, nicht geschätzt)
 
 ```
-main.c:     91 Zeilen
-wm.c:      531 Zeilen
-window.c:  394 Zeilen
-ui.c:      462 Zeilen
-Headers:    82 Zeilen
+main.c:      90
+wm.c:       648
+window.c:   406
+ui.c:       461
+Headers:    142
 ─────────────────────
-WM Total: 1.560 Zeilen
+WM Total: 1.747 Zeilen
 
-Tools:    ~1.000+ Zeilen (C)
-cmcpd:    ~200 Zeilen (Python)
-─────────────────────
-Gesamt:   ~2.760 Zeilen
+Tools (C): 3.162 Zeilen
+cmcpd:       823 Zeilen (Python)
 ```
 
-### Wichtigste Erkenntnisse
+## Wichtigste Erkenntnisse
 
-1. **Fokus-Fix ist der Kern:** `XSetInputFocus()` in window.c:218
-2. **IPC via X11:** _CORTEX_CMD nicht WM_IPC_CMD!
+1. **Fokus-Fix ist der Kern:** `XSetInputFocus()` in window.c (`window_focus()`)
+2. **IPC via X11:** `_CORTEX_CMD` / `_CORTEX_RESPONSE` / `_CORTEX_SPAWN`
 3. **Toolbar: 50px hoch** (nicht 30px!)
-4. **cmcpd ist Python** (nicht C)
-5. **Hardcoded Pfade:** `/home/cortex/Cortex-Desktop/tools/`
+4. **cmcpd ist Python** und spricht MCP über **HTTPS mit Auth**
+5. **Pfade:** WM relozierbar (exe_dir); hartkodiert nur noch in cbash.c/cterm.c
+   (Daemon-Start), cmcpd (Tool-Pfade) und cortex.sh
 
-### Code-basiert statt Annahmen
+## Projekt-Kontext
 
-Alle Dokumentation basiert auf:
-- Tatsächlichen Funktionsnamen
-- Echten Konstanten
-- Realen Datenstrukturen
-- Gemessenen Zeilenzahlen
-- Vollständig gelesenem Code
-
-**Keine Schätzungen. Keine Annahmen.**
+- Ursprüngliche LLM-Gegenstelle war der alte **Cortex-Server (Go)** — stillgelegt.
+  Anbindung an das neue cortex-os (Python, ws-cortex) ist offen.
+- Derzeit auf keiner Maschine deployt; Entwicklung/Quelle: ProArt
+  `~/Projekte/Cortex-Desktop`, GitHub `atrix86/Cortex-Desktop` (öffentlich).
+- Offene Code-Baustellen: siehe ARCHITEKTUR.md §9.

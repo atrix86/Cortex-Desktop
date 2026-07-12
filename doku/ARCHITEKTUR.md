@@ -2,8 +2,8 @@
 
 **Vollständige technische Dokumentation basierend auf dem tatsächlichen Code.**
 
-**Letzte Aktualisierung:** 2026-02-08
-**Basis:** Code-Analyse aller 1.613 Zeilen
+**Letzte Aktualisierung:** 2026-07-12
+**Basis:** Code-Analyse (WM: 1.605 Zeilen C + 142 Zeilen Header · Tools: 3.162 Zeilen C + 823 Zeilen Python)
 
 ---
 
@@ -19,7 +19,7 @@
 │                                                           │
 │  ┌──────────┐   ┌──────────┐   ┌──────────┐   ┌──────┐ │
 │  │  main.c  │──▶│   wm.c   │──▶│ window.c │──▶│ ui.c │ │
-│  │  91 LOC  │   │  531 LOC │   │  394 LOC │   │462LOC│ │
+│  │  90 LOC  │   │  648 LOC │   │  406 LOC │   │461LOC│ │
 │  └──────────┘   └────┬─────┘   └─────┬────┘   └──┬───┘ │
 │                      │                │            │     │
 │              Event Loop       Reparenting    Cairo      │
@@ -39,7 +39,7 @@
 
 ---
 
-## 1. MAIN.C - Entry Point (91 Zeilen)
+## 1. MAIN.C - Entry Point (90 Zeilen)
 
 ### Hauptfunktion
 
@@ -113,17 +113,22 @@ if (fork() == 0) {
 
 ---
 
-## 2. WM.C - Window Manager Core (531 Zeilen)
+## 2. WM.C - Window Manager Core (648 Zeilen)
 
 ### 2.1 Globale Variablen
 
 ```c
+static char exe_dir[PATH_MAX] = ".";  // Verzeichnis des Binaries (für Tool-Pfade)
 static Display *display = NULL;
 static int screen;
 static Window root;
 static int screen_width, screen_height;
 static int running = 1;  // Event-Loop Flag
 ```
+
+**exe_dir** wird in `wm_init()` per `readlink("/proc/self/exe")` aufgelöst — die
+Toolbar-Aktionen starten `<exe_dir>/tools/cmcp` bzw. `<exe_dir>/tools/cexe`. Der WM ist
+dadurch **relozierbar** (keine hartkodierten Installationspfade mehr).
 
 ### 2.2 IPC Atoms
 
@@ -258,6 +263,7 @@ while (running) {
             break;
         case Expose:           handle_expose(); break;
         case ConfigureRequest: handle_configure_request(); break;
+        case PropertyNotify:   handle_property_notify(); break;
         case ClientMessage:    handle_client_message(); break;
     }
 }
@@ -266,6 +272,28 @@ while (running) {
 **Event Compression:**
 - MotionNotify: Überspringt zwischenliegende Events
 - Wichtig für Performance bei schnellem Drag
+
+#### handle_configure_request() (überarbeitet in 811a465)
+
+Verwaltete Fenster: der WM besitzt die Platzierung. **Größenwünsche** des Clients werden
+respektiert (Frame wird um den gewünschten Content herum resized), **Positionswünsche
+ignoriert**. Anschließend wird der Client im Frame gepinnt — `(0, TITLEBAR_HEIGHT)`,
+Content-Größe — und bekommt per `XConfigureWindow` ein ConfigureNotify mit seiner ECHTEN
+Geometrie (nie die Root-Koordinaten des Frames). Unverwaltete Fenster: Request wird 1:1
+durchgereicht.
+
+#### handle_property_notify() (neu in 811a465)
+
+Reagiert auf `XA_WM_NAME` / `_NET_WM_NAME`: Titel neu lesen (`window_update_title()`)
+und Titlebar neu zeichnen — Fenstertitel bleiben nach dem ersten Map aktuell (z.B.
+xterm-Titelwechsel). Dafür abonniert `window_manage()` auf jedem Client
+`PropertyChangeMask`.
+
+#### wm_on_window_removed()
+
+Aufräum-Hook gegen stale Pointer (`drag_window`/`resize_window`) nach dem Array-Shift in
+`window_unmanage()`. **ACHTUNG: derzeit toter Code** — definiert in wm.c, aber weder im
+Header deklariert noch von window.c aufgerufen (siehe „Bekannte Probleme").
 
 ### 2.6 IPC Handler
 
@@ -302,8 +330,9 @@ case CORTEX_CMD_LIST_WINDOWS:
     snprintf(response, remaining, "[");
     for (int i = 0; i < window_get_count(); i++) {
         ManagedWindow *win = window_get(i);
-        // Title auf 60 Zeichen begrenzen
-        snprintf(safe_title, 64, "%.60s", win->title);
+        // Title JSON-escapen (", \, \n, \r, \t; andere Control-Chars raus)
+        char safe_title[128];
+        json_escape_string(win->title, safe_title, sizeof(safe_title));
         snprintf(p, remaining,
             "%s{\"id\":%lu,\"title\":\"%s\",\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d,\"focused\":%d}",
             i > 0 ? "," : "", win->client_window, safe_title,
@@ -313,6 +342,10 @@ case CORTEX_CMD_LIST_WINDOWS:
     ipc_set_response(response);
     break;
 ```
+
+**json_escape_string()** (seit f700a1e): eigene Escape-Routine, damit Fenstertitel mit
+`"`/`\`/Zeilenumbrüchen das JSON in `LIST_WINDOWS`/`GET_FOCUSED` nicht zerbrechen —
+vorher wurden Titel nur auf 60 Zeichen gekürzt.
 
 **FOCUS_WINDOW:**
 ```c
@@ -410,17 +443,25 @@ static void handle_button_press(XButtonEvent *ev)
        window_focus(win);  // DAS IST ESSENTIELL!
    ```
 
-4. **Close Button Check**
+4. **Klick-Koordinaten frame-relativ ableiten** (Fix 811a465)
    ```c
-   if (ui_titlebar_close_button_hit(win, ev->x, ev->y)) {
+   /* ev->x/ev->y wären je nach Fundweg client- oder root-relativ —
+      darum immer aus den Root-Koordinaten ableiten: */
+   int fx = ev->x_root - win->x;
+   int fy = ev->y_root - win->y;
+   ```
+
+5. **Close Button Check**
+   ```c
+   if (ui_titlebar_close_button_hit(win, fx, fy)) {
        window_close(win);
        return;
    }
    ```
 
-5. **Resize Grip Check**
+6. **Resize Grip Check**
    ```c
-   if (ui_resize_grip_hit(win, ev->x, ev->y)) {
+   if (ui_resize_grip_hit(win, fx, fy)) {
        resize_active = 1;
        resize_window = win;
        resize_start_x = ev->x_root;
@@ -431,9 +472,9 @@ static void handle_button_press(XButtonEvent *ev)
    }
    ```
 
-6. **Titlebar Drag Check**
+7. **Titlebar Drag Check**
    ```c
-   if (ev->y < TITLEBAR_HEIGHT) {
+   if (fy < TITLEBAR_HEIGHT) {
        drag_window = win;
        drag_start_x = ev->x_root;
        drag_start_y = ev->y_root;
@@ -442,7 +483,7 @@ static void handle_button_press(XButtonEvent *ev)
    }
    ```
 
-7. **Click Durchreichen**
+8. **Click Durchreichen**
    ```c
    XAllowEvents(display, ReplayPointer, CurrentTime);
    ```
@@ -490,9 +531,11 @@ static void handle_toolbar_action(const char *action)
 **Actions:**
 ```c
 if (strcmp(action, "mcp") == 0) {
-    spawn("/home/cortex/Cortex-Desktop/tools/cmcp");
+    snprintf(path, sizeof(path), "%s/tools/cmcp", exe_dir);
+    spawn(path);
 } else if (strcmp(action, "exe") == 0) {
-    spawn("/home/cortex/Cortex-Desktop/tools/cexe");
+    snprintf(path, sizeof(path), "%s/tools/cexe", exe_dir);
+    spawn(path);
 } else if (strcmp(action, "info") == 0) {
     printf("INFO button - not implemented\n");
 } else if (strcmp(action, "exit") == 0) {
@@ -500,11 +543,12 @@ if (strcmp(action, "mcp") == 0) {
 }
 ```
 
-**Wichtig:** Absolute Pfade!
+**Wichtig:** Pfade relativ zum WM-Binary (`exe_dir`, via /proc/self/exe) — NICHT mehr
+hartkodiert.
 
 ---
 
-## 3. WINDOW.C - Window Management (394 Zeilen)
+## 3. WINDOW.C - Window Management (406 Zeilen)
 
 ### 3.1 Datenstrukturen
 
@@ -638,6 +682,12 @@ void window_manage(Window client)
     ```
     - `GrabModeSync`: WM intercepted Click
     - `XAllowEvents(ReplayPointer)` gibt Click danach frei
+
+10b. **Titel-Änderungen abonnieren** (neu in 811a465)
+    ```c
+    XSelectInput(display, client, PropertyChangeMask);
+    ```
+    - WM_NAME/_NET_WM_NAME-Wechsel → PropertyNotify → `window_update_title()`
 
 11. **Windows mappen**
     ```c
@@ -779,10 +829,14 @@ void window_unmanage(Window client)
 
 1. **Window aus Array finden**
 2. **Fokus clearen** (falls focused)
-3. **Frame zerstören** (Client wird automatisch zurück zu Root reparented)
+3. **Frame zerstören**
    ```c
    XDestroyWindow(display, win->frame_window);
    ```
+   ⚠️ Der Client wird dabei NICHT zurück zu Root reparented — `XDestroyWindow`
+   zerstört auch alle Kindfenster. Im DestroyNotify-Fall ist der Client eh schon weg;
+   im UnmapNotify-Fall (Client lebt noch) wird er mit zerstört (siehe „Bekannte
+   Probleme").
 4. **Aus Array entfernen** (via Shifting)
    ```c
    for (int i = found; i < window_count - 1; i++) {
@@ -845,9 +899,18 @@ if (XGetWMName(display, win, &text_prop) && text_prop.value) {
 }
 ```
 
+#### window_update_title() (neu in 811a465)
+
+```c
+void window_update_title(Window client)
+```
+
+Titel neu lesen + Titlebar neu zeichnen — gerufen vom PropertyNotify-Handler in wm.c,
+wenn ein Client WM_NAME/_NET_WM_NAME ändert.
+
 ---
 
-## 4. UI.C - Cairo Rendering (462 Zeilen)
+## 4. UI.C - Cairo Rendering (461 Zeilen)
 
 ### 4.1 Layout-Konstanten
 
@@ -1137,32 +1200,33 @@ CC = gcc
 CFLAGS = -Wall -Wextra -O2 -g
 LIBS = -lX11 -lcairo
 
-SRCS = main.c wm.c window.c ui.c
-OBJS = $(SRCS:.c=.o)
+SOURCES = main.c wm.c window.c ui.c
+HEADERS = wm.h window.h ui.h
+OBJECTS = $(SOURCES:.c=.o)
+TARGET = cortex-wm
 
-all: cortex-wm tools
-
-cortex-wm: $(OBJS)
-    $(CC) -o $@ $^ $(LIBS)
-
-%.o: %.c %.h
-    $(CC) $(CFLAGS) -c $<
+all: $(TARGET) tools
 
 tools:
     $(MAKE) -C tools
 
+$(TARGET): $(OBJECTS)
+    $(CC) $(OBJECTS) $(LIBS) -o $(TARGET)
+
+%.o: %.c $(HEADERS)
+    $(CC) $(CFLAGS) -c $< -o $@
+
 clean:
-    rm -f *.o cortex-wm
+    rm -f $(OBJECTS) $(TARGET)
     $(MAKE) -C tools clean
 
-install:
-    cp cortex-wm /usr/local/bin/
-    $(MAKE) -C tools install
+install: $(TARGET)
+    sudo cp $(TARGET) /usr/local/bin/
 
-test:
-    Xephyr :1 -screen 1280x720 &
-    sleep 1
-    DISPLAY=:1 ./cortex-wm
+test: $(TARGET)
+    Xephyr -screen 1280x720 :1 &
+    @sleep 2
+    DISPLAY=:1 ./$(TARGET)
 ```
 
 ### tools/Makefile
@@ -1170,35 +1234,24 @@ test:
 ```makefile
 CC = gcc
 CFLAGS = -Wall -Wextra -O2 -g
+LIBS_CAIRO = -lX11 -lcairo
+LIBS_X11 = -lX11
 
-all: ccmd cbash cbashd cterm ctermd cexe cmcp cmcpd
+TOOLS = cexe ccmd cmcp cbashd cbash ctermd cterm
 
-ccmd: ccmd.c
-    $(CC) $(CFLAGS) -o $@ $< -lX11
+all: $(TOOLS)
+    @chmod +x cmcpd          # cmcpd ist ein Python-Skript, wird nicht kompiliert
 
-cbash: cbash.c
-    $(CC) $(CFLAGS) -o $@ $< -lX11
+cexe:   $(CC) $(CFLAGS) cexe.c   $(LIBS_CAIRO) -o cexe
+ccmd:   $(CC) $(CFLAGS) ccmd.c   $(LIBS_X11)   -o ccmd
+cmcp:   $(CC) $(CFLAGS) cmcp.c   $(LIBS_CAIRO) -o cmcp
+cbashd: $(CC) $(CFLAGS) cbashd.c $(LIBS_CAIRO) -o cbashd
+cbash:  $(CC) $(CFLAGS) cbash.c  $(LIBS_X11)   -o cbash
+ctermd: $(CC) $(CFLAGS) ctermd.c $(LIBS_CAIRO) -lutil -o ctermd
+cterm:  $(CC) $(CFLAGS) cterm.c  -o cterm
 
-cbashd: cbashd.c
-    $(CC) $(CFLAGS) -o $@ $< -lX11 -lcairo
-
-cterm: cterm.c
-    $(CC) $(CFLAGS) -o $@ $<
-
-ctermd: ctermd.c
-    $(CC) $(CFLAGS) -o $@ $< -lX11 -lcairo -lutil
-
-cexe: cexe.c
-    $(CC) $(CFLAGS) -o $@ $< -lX11 -lcairo
-
-cmcp: cmcp.c
-    $(CC) $(CFLAGS) -o $@ $< -lX11 -lcairo
-
-cmcpd: cmcpd
-    chmod +x cmcpd
-
-install:
-    cp ccmd cbash cbashd cterm ctermd cexe cmcp cmcpd /usr/local/bin/
+install: $(TOOLS)
+    sudo cp $(TOOLS) cmcpd /usr/local/bin/
 ```
 
 ---
@@ -1319,12 +1372,33 @@ title[MAX_TITLE_LEN - 1] = '\0';  // Null-terminator sicherstellen
 
 ---
 
+## 9. BEKANNTE PROBLEME (Code-Stand 2026-07-12)
+
+1. **Stale Pointer nach window_unmanage():** Das Fenster-Array wird per Shifting
+   kompaktiert; `drag_window`/`resize_window`/`focused_window` (Pointer in die
+   Array-Mitte) können danach auf den falschen Eintrag zeigen. Der dafür gebaute Hook
+   `wm_on_window_removed()` (wm.c:640) ist **toter Code** — nicht im Header deklariert,
+   wird von `window_unmanage()` nie gerufen.
+2. **XDestroyWindow ohne Reparent:** `window_unmanage()` zerstört den Frame, ohne den
+   Client vorher zurück zu Root zu reparenten. X11 zerstört Kindfenster mit — ein
+   Client, der sich nur unmapped hat (nicht geschlossen), wird dadurch gekillt.
+3. **cmcpd read_file/write_file:** Der Pfad wird roh in einen Shell-String interpoliert
+   (`cat {path}`) — Pfade mit Leerzeichen/Sonderzeichen brechen; in `write_file` wird
+   die Variable `escaped` berechnet, aber nie benutzt; Inhalt mit der Zeile `CMCPD_EOF`
+   bricht das Heredoc.
+4. **cortex.sh:** erwartet `/home/cortex/Cortex-Server` + `cortex-tui` (altes
+   Go-System) — existiert nicht mehr; nur die Modi `desktop`/`stop`/`status` sind noch
+   sinnvoll.
+
+---
+
 **VOLLSTÄNDIG basierend auf tatsächlichem Code!**
 
-**Zeilen-Statistik:**
-- main.c: 91
-- wm.c: 531
-- window.c: 394
-- ui.c: 462
-- Headers: 82
-- **Gesamt WM: 1.560 Zeilen**
+**Zeilen-Statistik (Stand 2026-07-12):**
+- main.c: 90
+- wm.c: 648
+- window.c: 406
+- ui.c: 461
+- Headers (wm.h/window.h/ui.h): 142
+- **Gesamt WM: 1.747 Zeilen**
+- Tools (C): 3.162 · cmcpd (Python): 823

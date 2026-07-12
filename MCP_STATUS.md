@@ -1,5 +1,9 @@
 # MCP Refactoring Status
 
+> **Historisch (Feb 2026):** Momentaufnahme des MCP-Umbaus. Die Gegenstelle
+> „cortex-server (Go)" existiert nicht mehr. Aktueller Stand: doku/STATUS.md,
+> Tool-Übersicht: doku/TOOLS.md.
+
 ## Gebaut / Geändert
 
 | Komponente | Änderung |
